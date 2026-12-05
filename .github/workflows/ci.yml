@@ -191,9 +191,20 @@ jobs:
       - run: npm ci
 
       - name: Generate ephemeral test secrets
+        shell: bash
         run: |
-          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
-          echo "SERVICE_AUTH_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          set -euo pipefail
+
+          JWT_SECRET="$(openssl rand -hex 32)"
+          SERVICE_AUTH_SECRET="$(openssl rand -hex 32)"
+
+          echo "::add-mask::$JWT_SECRET"
+          echo "::add-mask::$SERVICE_AUTH_SECRET"
+
+          {
+            echo "JWT_SECRET=$JWT_SECRET"
+            echo "SERVICE_AUTH_SECRET=$SERVICE_AUTH_SECRET"
+          } >> "$GITHUB_ENV"
 
       - name: Create the per-service databases
         env:
@@ -296,10 +307,21 @@ jobs:
 
       # Use unique secrets that satisfy production validation. Never weaken
       # the application's production-secret checks for CI.
-      - name: Generate ephemeral production secrets
+      - name: Generate ephemeral test secrets
+        shell: bash
         run: |
-          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
-          echo "SERVICE_AUTH_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          set -euo pipefail
+
+          JWT_SECRET="$(openssl rand -hex 32)"
+          SERVICE_AUTH_SECRET="$(openssl rand -hex 32)"
+
+          echo "::add-mask::$JWT_SECRET"
+          echo "::add-mask::$SERVICE_AUTH_SECRET"
+
+          {
+            echo "JWT_SECRET=$JWT_SECRET"
+            echo "SERVICE_AUTH_SECRET=$SERVICE_AUTH_SECRET"
+          } >> "$GITHUB_ENV"
 
       # Building is not the same as working. Start each image against a real
       # PostgreSQL and require a genuine /health response before the job passes.
@@ -352,37 +374,67 @@ jobs:
           docker rm -f ci-node || true
           exit 1
 
-      - name: Smoke-test the Python image
+      - name: Start RabbitMQ for Python smoke test
+        shell: bash
         run: |
-          set -e
-          docker run -d --name ci-python -p 18095:8091 \
+          set -euo pipefail
+
+          docker run -d --name ci-rabbitmq \
+            -p 55672:5672 \
+            -e RABBITMQ_DEFAULT_USER=orbit \
+            -e RABBITMQ_DEFAULT_PASS=orbit_local_password \
+            rabbitmq:4-management-alpine
+
+          for i in $(seq 1 40); do
+            if docker exec ci-rabbitmq rabbitmq-diagnostics -q ping >/dev/null 2>&1; then
+              echo "RabbitMQ ready"
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "::error::RabbitMQ did not become ready"
+          docker logs ci-rabbitmq | tail -40
+          exit 1
+
+      - name: Smoke-test the Python image
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker run -d --name ci-python \
+            -p 18095:8091 \
             --add-host=host.docker.internal:host-gateway \
             -e ENVIRONMENT=production \
             -e SERVICE_NAME=payment-service \
             -e PORT=8091 \
             -e INSTANCE_ID=ci \
             -e DATABASE_URL=postgresql+asyncpg://orbit:orbit_local_password@host.docker.internal:55432/orbit \
+            -e RABBITMQ_URL=amqp://orbit:orbit_local_password@host.docker.internal:55672/ \
             -e JWT_SECRET="$JWT_SECRET" \
             -e SERVICE_AUTH_SECRET="$SERVICE_AUTH_SECRET" \
             -e REGISTRY_ENABLED=false \
             orbit/python-service:ci
+
           for i in $(seq 1 40); do
             if curl -fsS http://localhost:18095/health >/dev/null 2>&1; then
               echo "Python image healthy:"
-              curl -s http://localhost:18095/health
-              # Graceful shutdown must be fast, not the full stop timeout.
+              curl -fsS http://localhost:18095/health
+
               START=$(date +%s)
               docker stop ci-python -t 20 >/dev/null
               ELAPSED=$(( $(date +%s) - START ))
-              echo "graceful shutdown took ${ELAPSED}s"
+
+              echo "Graceful shutdown took ${ELAPSED}s"
               if [ "$ELAPSED" -ge 15 ]; then
-                echo "::error::shutdown was not graceful"
+                echo "::error::Shutdown was not graceful"
                 exit 1
               fi
               exit 0
             fi
             sleep 2
           done
+
           echo "::error::Python image did not become healthy"
           docker logs ci-python | tail -40
           docker rm -f ci-python || true
@@ -390,7 +442,9 @@ jobs:
 
       - name: Clean up smoke-test containers
         if: always()
-        run: docker rm -f ci-postgres ci-node ci-python 2>/dev/null || true
+        shell: bash
+        run: |
+          docker rm -f ci-postgres ci-node ci-python ci-rabbitmq 2>/dev/null || true
 
 
   # ---------------------------------------------------------------------------
@@ -431,9 +485,20 @@ jobs:
       - run: npm ci
 
       - name: Generate ephemeral test secrets
+        shell: bash
         run: |
-          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
-          echo "SERVICE_AUTH_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          set -euo pipefail
+
+          JWT_SECRET="$(openssl rand -hex 32)"
+          SERVICE_AUTH_SECRET="$(openssl rand -hex 32)"
+
+          echo "::add-mask::$JWT_SECRET"
+          echo "::add-mask::$SERVICE_AUTH_SECRET"
+
+          {
+            echo "JWT_SECRET=$JWT_SECRET"
+            echo "SERVICE_AUTH_SECRET=$SERVICE_AUTH_SECRET"
+          } >> "$GITHUB_ENV"
 
       - name: Build
         run: npx tsc -b packages/core packages/service-registry packages/api-gateway packages/orchestrator
@@ -509,9 +574,20 @@ jobs:
       - run: pip install -r requirements-dev.txt
 
       - name: Generate ephemeral test secrets
+        shell: bash
         run: |
-          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
-          echo "SERVICE_AUTH_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          set -euo pipefail
+
+          JWT_SECRET="$(openssl rand -hex 32)"
+          SERVICE_AUTH_SECRET="$(openssl rand -hex 32)"
+
+          echo "::add-mask::$JWT_SECRET"
+          echo "::add-mask::$SERVICE_AUTH_SECRET"
+
+          {
+            echo "JWT_SECRET=$JWT_SECRET"
+            echo "SERVICE_AUTH_SECRET=$SERVICE_AUTH_SECRET"
+          } >> "$GITHUB_ENV"
 
       - name: Build the Node packages
         run: npx tsc -b packages/core packages/service-registry packages/api-gateway packages/orchestrator
