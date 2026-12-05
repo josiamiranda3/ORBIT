@@ -66,20 +66,55 @@ export function idempotencyMiddleware(deps: IdempotencyDeps) {
           return;
         }
         // Replay the stored response verbatim.
+        //
+        // The stored body may be an object (control plane, sent with res.json) or
+        // a serialised string (data plane, forwarded from the upstream). Sending a
+        // string through res.json would double-encode it, so the replay preserves
+        // the original wire format.
         res.setHeader('idempotent-replay', 'true');
-        res.status(record.response_status ?? 200).json(record.response_body);
+        res.status(record.response_status ?? 200);
+        const stored = record.response_body;
+        if (typeof stored === 'string') {
+          if (!res.getHeader('content-type')) res.setHeader('content-type', 'application/json');
+          res.send(stored);
+        } else {
+          res.json(stored);
+        }
         return;
       }
 
       // Capture the response so it can be replayed.
+      //
+      // Both `res.json` and `res.send` must be intercepted: control-plane
+      // endpoints answer with `res.json`, but the *data plane* forwards a proxied
+      // response with `res.send(Buffer)`. Patching only `res.json` left every
+      // proxied request stuck in IN_PROGRESS, so an identical retry was rejected
+      // with 409 instead of replaying the stored response.
+      const recordCompletion = (body: unknown): void => {
+        if (res.statusCode >= 500) return;
+        // A Buffer has already been serialised by the upstream; store it as a
+        // string so the replay reproduces the upstream body faithfully.
+        const stored =
+          Buffer.isBuffer(body)
+            ? body.toString('utf8')
+            : typeof body === 'string'
+              ? body
+              : body;
+        void deps.repository
+          .completeIdempotentRequest({ scope, key: parsed.data, status: res.statusCode, body: stored })
+          .catch(() => undefined);
+      };
+
       const originalJson = res.json.bind(res);
       res.json = (body: unknown) => {
-        if (res.statusCode < 500) {
-          void deps.repository
-            .completeIdempotentRequest({ scope, key: parsed.data, status: res.statusCode, body })
-            .catch(() => undefined);
-        }
+        recordCompletion(body);
         return originalJson(body);
+      };
+
+      const originalSend = res.send.bind(res);
+      res.send = (body?: unknown) => {
+        recordCompletion(body);
+        return originalSend(body as never);
       };
 
       next();

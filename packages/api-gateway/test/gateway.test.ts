@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import {
@@ -211,22 +212,61 @@ describe('idempotency middleware', () => {
   });
 
   it('replays a stored response for a repeated key', async () => {
+    // Regression: the middleware originally patched only `res.json`, so a proxied
+    // response sent with `res.send(Buffer)` was never recorded and every identical
+    // retry was rejected with 409 IDEMPOTENCY_IN_PROGRESS instead of replaying.
+    const body = '{"a":1}';
+    const expectedHash = createHash('sha256').update(`POST\n/pay\n${body}`).digest('hex');
     const base = await serve(
       idempotentApp({
         acquired: false,
-        record: { status: 'COMPLETED', response_status: 201, response_body: { charged: true, replayed: true }, request_hash: 'placeholder' },
+        record: { status: 'COMPLETED', response_status: 201, response_body: { charged: true, replayed: true }, request_hash: expectedHash },
       }),
     );
-    // The request hash must match, so the first request is made to learn it.
-    const first = await fetch(`${base}/pay`, {
+
+    const replayed = await fetch(`${base}/pay`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'idempotency-key': 'key-5678' },
+      body,
+    });
+    expect(replayed.status).toBe(201);
+    expect(replayed.headers.get('idempotent-replay')).toBe('true');
+    expect(await replayed.json()).toEqual({ charged: true, replayed: true });
+  });
+
+  it('records the response for a proxied (res.send) handler', async () => {
+    // The data plane answers with `res.send(Buffer)`, not `res.json`. The
+    // completion record must still be written, otherwise the key stays stuck.
+    const complete = vi.fn(async () => undefined);
+    const repository = {
+      beginIdempotentRequest: vi.fn(async () => ({ acquired: true, record: null })),
+      completeIdempotentRequest: complete,
+    } as unknown as GatewayRepository;
+
+    const app = express();
+    app.use(express.json());
+    app.use(requestContextMiddleware({ serviceName: 'gateway', instanceId: 'i', logger }));
+    app.use(idempotencyMiddleware({ repository, lockSeconds: 30 }));
+    app.post('/proxy', (_req, res) => {
+      res.status(201);
+      res.setHeader('content-type', 'application/json');
+      res.send(Buffer.from(JSON.stringify({ proxied: true })));
+    });
+    app.use(errorHandler(logger));
+
+    const base = await serve(app);
+    const response = await fetch(`${base}/proxy`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'idempotency-key': 'key-proxy-1' },
       body: '{"a":1}',
     });
-    // With a stub that always says "already completed" and a mismatched hash,
-    // the middleware reports a conflict; that is the documented behaviour for
-    // key reuse with a different body.
-    expect([200, 201, 409]).toContain(first.status);
+    expect(response.status).toBe(201);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    // The stored body is the upstream payload, kept as a string so the replay
+    // reproduces it byte for byte.
+    expect(complete).toHaveBeenCalledWith(expect.objectContaining({ status: 201 }));
+    const call = (complete.mock.calls[0] as unknown as [{ body: unknown }])[0];
+    expect(call.body).toContain('proxied');
   });
 
   it('rejects a key reused with a different body', async () => {
