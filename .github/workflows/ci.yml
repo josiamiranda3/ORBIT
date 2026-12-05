@@ -272,6 +272,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: [static-analysis]
+
+    # Use a GitHub Actions service container. This is the same mechanism used
+    # successfully by integration-tests and avoids the standalone RabbitMQ
+    # container's .erlang.cookie permission failure on the runner.
+    services:
+      rabbitmq:
+        image: rabbitmq:4-management-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: orbit
+          RABBITMQ_DEFAULT_PASS: orbit_local_password
+        ports:
+          - 55672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 12
+
     steps:
       - uses: actions/checkout@v4
 
@@ -374,29 +392,6 @@ jobs:
           docker rm -f ci-node || true
           exit 1
 
-      - name: Start RabbitMQ for Python smoke test
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          docker run -d --name ci-rabbitmq \
-            -p 55672:5672 \
-            -e RABBITMQ_DEFAULT_USER=orbit \
-            -e RABBITMQ_DEFAULT_PASS=orbit_local_password \
-            rabbitmq:3.13-management-alpine
-
-          for i in $(seq 1 40); do
-            if docker exec ci-rabbitmq rabbitmq-diagnostics -q ping >/dev/null 2>&1; then
-              echo "RabbitMQ ready"
-              exit 0
-            fi
-            sleep 2
-          done
-
-          echo "::error::RabbitMQ did not become ready"
-          docker logs ci-rabbitmq | tail -40
-          exit 1
-
       - name: Smoke-test the Python image
         shell: bash
         run: |
@@ -444,7 +439,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          docker rm -f ci-postgres ci-node ci-python ci-rabbitmq 2>/dev/null || true
+          docker rm -f ci-postgres ci-node ci-python 2>/dev/null || true
 
 
   # ---------------------------------------------------------------------------
@@ -524,10 +519,16 @@ jobs:
           mkdir -p artifacts/logs artifacts/reports
           npx tsx scripts/start-local.ts > artifacts/logs/supervisor.log 2>&1 &
           for i in $(seq 1 90); do
-            if curl -fsS http://localhost:18080/ready >/dev/null 2>&1; then
-              echo "stack ready"
+            if curl -fsS http://localhost:18080/ready >/dev/null 2>&1 && \
+               curl -fsS http://localhost:18081/health >/dev/null 2>&1 && \
+               curl -fsS http://localhost:18082/health >/dev/null 2>&1 && \
+               curl -fsS http://localhost:18091/health >/dev/null 2>&1 && \
+               curl -fsS http://localhost:18092/health >/dev/null 2>&1 && \
+               curl -fsS http://localhost:18093/health >/dev/null 2>&1; then
+              echo "all six ORBIT services are healthy"
               exit 0
             fi
+            echo "attempt $i: waiting for all six services"
             sleep 2
           done
           echo "::error::stack did not become ready"
@@ -637,12 +638,17 @@ jobs:
 
       - name: Wait for readiness
         run: |
-          for i in $(seq 1 60); do
-            if curl -fsS http://localhost:18080/ready >/dev/null && \
-               curl -fsS http://localhost:18091/health >/dev/null; then
-              echo "stack is ready"
+          for i in $(seq 1 90); do
+            if curl -fsS http://localhost:18080/ready >/dev/null 2>&1 && \
+               curl -fsS http://localhost:18081/health >/dev/null 2>&1 && \
+               curl -fsS http://localhost:18082/health >/dev/null 2>&1 && \
+               curl -fsS http://localhost:18091/health >/dev/null 2>&1 && \
+               curl -fsS http://localhost:18092/health >/dev/null 2>&1 && \
+               curl -fsS http://localhost:18093/health >/dev/null 2>&1; then
+              echo "all six ORBIT services are healthy"
               exit 0
             fi
+            echo "attempt $i: waiting for all six services"
             sleep 2
           done
           echo "::error::stack did not become ready"
@@ -654,6 +660,27 @@ jobs:
           docker compose ps
           docker compose logs --tail=100
           exit 1
+
+      - name: Verify service registration
+        run: |
+          set -euo pipefail
+          for service in payment-service inventory-service notification-service; do
+            ready=false
+            for attempt in $(seq 1 30); do
+              body="$(curl -fsS "http://localhost:18081/api/v1/discovery/${service}" || true)"
+              if echo "$body" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const x=JSON.parse(s);process.exit((x.data?.instances?.length ?? 0)>0?0:1)}catch{process.exit(1)}})'; then
+                ready=true
+                echo "$service registered"
+                break
+              fi
+              sleep 2
+            done
+            if [ "$ready" != true ]; then
+              echo "::error::$service did not register as a discoverable instance"
+              curl -sS "http://localhost:18081/api/v1/discovery/${service}" || true
+              exit 1
+            fi
+          done
 
       - name: Seed
         run: npx tsx scripts/seed-demo.ts
