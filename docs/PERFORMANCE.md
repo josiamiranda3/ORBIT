@@ -104,6 +104,14 @@ For a production deployment, the limits are:
 | Orchestrator concurrency | `ORCHESTRATOR_MAX_CONCURRENCY` Ã— instances | Each running step holds one socket and one DB connection during persistence |
 | RabbitMQ | prefetch Ã— consumers | Prefetch 10 with 3 consumers per queue |
 
+## OpenTelemetry cost
+
+Tracing is **not free**: enabling it roughly halves throughput on a single Node
+process (˜2 700 ? ˜1 200 req/s at concurrency 10, p50 2.5 ? 8 ms). The full
+measurement, method and caveats are in
+[docs/PERFORMANCE_TRACING_COST.md](./PERFORMANCE_TRACING_COST.md). Treat tracing as
+an incident tool rather than a default in throughput-sensitive deployments.
+
 ## Reproducing
 
 ```bash
