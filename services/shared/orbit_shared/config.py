@@ -7,7 +7,6 @@ failing the first request that needs it.
 
 from __future__ import annotations
 
-from functools import lru_cache
 from typing import Literal
 
 from pydantic import Field, field_validator
@@ -75,9 +74,3 @@ class BaseServiceSettings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
-
-
-@lru_cache(maxsize=1)
-def get_settings() -> BaseServiceSettings:  # pragma: no cover - overridden per service
-    """Placeholder; each service exposes its own typed settings instance."""
-    raise NotImplementedError("Each service defines its own settings class")
