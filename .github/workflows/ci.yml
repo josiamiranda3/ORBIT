@@ -194,15 +194,35 @@ jobs:
         env:
           PGPASSWORD: orbit_local_password
         run: |
+          set -e
+          # `CREATE DATABASE` fails when the database already exists, which is the
+          # normal case here (the CI PostgreSQL service creates them through
+          # infra/postgres/init). The step must still fail if the server is
+          # unreachable, so the existence check afterwards is what actually proves
+          # the databases are usable.
           for db in orbit_payment orbit_inventory orbit_notification; do
-            psql -h localhost -p 55432 -U orbit -d orbit -c "CREATE DATABASE $db;" || true
+            psql -h localhost -p 55432 -U orbit -d orbit -tc \
+              "SELECT 1 FROM pg_database WHERE datname = '$db'" | grep -q 1 \
+              || psql -h localhost -p 55432 -U orbit -d orbit -c "CREATE DATABASE $db"
+          done
+          for db in orbit_payment orbit_inventory orbit_notification; do
+            psql -h localhost -p 55432 -U orbit -d "$db" -c 'SELECT 1' >/dev/null
+            echo "$db reachable"
           done
 
       - name: Wait for services to be ready
         run: |
-          for i in $(seq 1 30); do
-            pg_isready -h localhost -p 55432 -U orbit && break || sleep 2
+          set -e
+          for i in $(seq 1 40); do
+            if pg_isready -h localhost -p 55432 -U orbit >/dev/null 2>&1; then
+              echo "postgres ready"
+              exit 0
+            fi
+            echo "attempt $i: postgres not ready"
+            sleep 2
           done
+          echo "::error::postgres did not become ready"
+          exit 1
 
       - name: Integration tests with coverage
         run: npx vitest run --config vitest.coverage.config.ts --coverage
@@ -278,9 +298,17 @@ jobs:
             -e POSTGRES_PASSWORD=orbit_local_password \
             -e POSTGRES_DB=orbit \
             postgres:16-alpine
-          for i in $(seq 1 30); do
-            docker exec ci-postgres pg_isready -U orbit -d orbit && break || sleep 2
+          for i in $(seq 1 40); do
+            if docker exec ci-postgres pg_isready -U orbit -d orbit >/dev/null 2>&1; then
+              echo "postgres ready"
+              exit 0
+            fi
+            echo "attempt $i: ci-postgres not ready"
+            sleep 2
           done
+          echo "::error::ci-postgres did not become ready"
+          docker logs ci-postgres | tail -20
+          exit 1
 
       - name: Smoke-test the Node image
         run: |
@@ -467,13 +495,26 @@ jobs:
 
       - name: Wait for infrastructure
         run: |
-          for i in $(seq 1 40); do
-            if docker compose ps --format json | grep -q '"Health":"healthy"'; then
-              echo "waiting..."
+          # Wait until every ORBIT service container is running and, where a
+          # healthcheck exists, healthy. The previous version of this step never
+          # broke out of the loop and never failed: it printed "waiting..." when a
+          # container *was* healthy and then carried on regardless, so a broken
+          # stack only surfaced later as a confusing demo failure.
+          set -e
+          for i in $(seq 1 60); do
+            UNHEALTHY=$(docker compose ps --format json | node .github/scripts/check-infra.mjs)
+            if [ -z "$UNHEALTHY" ]; then
+              echo "infrastructure ready"
+              docker compose ps
+              exit 0
             fi
+            echo "waiting for: $UNHEALTHY"
             sleep 3
           done
+          echo "::error::infrastructure did not become healthy"
           docker compose ps
+          docker compose logs --tail=50
+          exit 1
 
       - name: Start the services
         run: |

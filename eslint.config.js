@@ -18,6 +18,11 @@ export default tseslint.config(
       'eslint.config.js',
       'scripts/**',
       'artifacts/**',
+      // Standalone CI helpers: plain ESM run by the workflow, outside the
+      // TypeScript project (so `projectService` cannot type them) and expected to
+      // write to stdout, which `no-console` forbids. They are exercised by the
+      // workflow itself and by the edge-case checks in the engineering audit.
+      '.github/scripts/**',
     ],
   },
   eslint.configs.recommended,
