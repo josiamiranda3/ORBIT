@@ -338,7 +338,15 @@ async function main(): Promise<void> {
       '',
       '| Step | Result | Detail |',
       '| --- | --- | --- |',
-      ...item.steps.map((entry) => `| ${entry.name} | ${entry.ok ? 'PASS' : 'FAIL'} | ${JSON.stringify(entry.detail).replace(/\|/g, '\\|').slice(0, 180)} |`),
+      ...item.steps.map((entry) => {
+  const detail = JSON.stringify(entry.detail) ?? 'null';
+  const safeDetail = detail
+    .replace(/\|/g, '\\|')
+    .replace(/\r?\n/g, ' ')
+    .slice(0, 180);
+
+  return `| ${entry.name} | ${entry.ok ? 'PASS' : 'FAIL'} | ${safeDetail} |`;
+}),
       '',
       `Observations: \`${JSON.stringify(item.observations)}\``,
       '',
