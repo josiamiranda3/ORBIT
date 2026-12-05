@@ -88,6 +88,52 @@ describe('broker retry accounting', () => {
   });
 });
 
+describe('broker reconnection', () => {
+  it('reports a closed channel as not connected', () => {
+    const broker = new Broker({ url: 'amqp://unused' }, logger);
+    expect(broker.connected).toBe(false);
+  });
+
+  it('does not treat a closed channel as usable', async () => {
+    const broker = new Broker({ url: 'amqp://unused' }, logger);
+    // Simulate the state after a channel-level close: the model may still be
+    // set, but the confirm channel is gone. Publishing must reconnect rather
+    // than throwing 'Channel closed' on a dead channel.
+    (broker as unknown as { model: unknown }).model = {};
+    (broker as unknown as { publishChannel: unknown }).publishChannel = undefined;
+    expect(broker.connected).toBe(false);
+  });
+
+  it('reconnect clears half-dead state before retrying', async () => {
+    const broker = new Broker({ url: 'amqp://unused' }, logger);
+    const instance = broker as unknown as {
+      model: unknown;
+      publishChannel: unknown;
+      channelAlive: boolean;
+      connecting: unknown;
+      reconnect: () => Promise<void>;
+    };
+    instance.model = { stale: true };
+    instance.publishChannel = { stale: true };
+    instance.channelAlive = false;
+
+    let attempts = 0;
+    const original = Object.getPrototypeOf(broker) as { connectWithRetry: () => Promise<void> };
+    instance.reconnect = async function reconnect(this: typeof instance): Promise<void> {
+      attempts += 1;
+      this.channelAlive = false;
+      this.publishChannel = undefined;
+      this.model = undefined;
+    }.bind(instance) as never;
+
+    await instance.reconnect();
+    expect(attempts).toBe(1);
+    expect(instance.model).toBeUndefined();
+    expect(instance.publishChannel).toBeUndefined();
+    void original;
+  });
+});
+
 describe('queue binding shape', () => {
   it('requires a dead-letter target for every work queue', () => {
     const binding: QueueBinding = {

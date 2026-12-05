@@ -52,7 +52,7 @@ ESLint; Docker Compose, GitHub Actions.
   process: CLOSED → OPEN → blocked in 5 ms → HALF_OPEN → CLOSED (Scenario C).
 * Discovery registers, expires, excludes and restores instances (Scenario D).
 * Duplicate notifications are deduplicated; the ledger holds one row (Scenario E).
-* 344 Node tests and 46 Python tests pass; 85.3 % line coverage.
+* 347 Node tests and 49 Python tests pass; 85.08 % line coverage.
 
 ---
 
@@ -72,11 +72,11 @@ ESLint; Docker Compose, GitHub Actions.
 | Event types | 17 |
 | Documentation files | 26 (including 8 ADRs) |
 | Mermaid diagrams | 12 |
-| Automated tests | 384 (301 unit + 38 integration + 46 Python − 1 shared count) |
-| Coverage (lines) | **85.3 %** |
+| Automated tests | 396 (309 unit + 38 integration + 49 Python) |
+| Coverage (lines) | **85.1 %** |
 
-Precise test totals by runner: Vitest unit 306, Vitest integration 38, Pytest 46
-= 390. The combined coverage run reports 344 because a few test files are counted
+Precise test totals by runner: Vitest unit 309, Vitest integration 38, Pytest 49 = 396. The combined coverage run reports 347 because a few test files are counted once across both configs.
+= 396. The combined coverage run reports 347 because a few test files are counted
 once across both configs.
 
 ---
@@ -91,10 +91,10 @@ once across both configs.
 | Ruff (lint) | `ruff check services tests` | ✅ All checks passed |
 | Ruff (format) | `ruff format --check services tests` | ✅ 24 files formatted |
 | Mypy | `mypy services/... --explicit-package-bases` | ✅ 0 errors (per package) |
-| Pytest | `pytest tests/python -q` | ✅ 46 passed |
-| Vitest (unit) | `npx vitest run` | ✅ 301 passed |
+| Pytest | `pytest tests/python -q` | 49 passed |
+| Vitest (unit) | `npx vitest run` | 309 passed |
 | Vitest (integration) | `npx vitest run --config vitest.integration.config.ts` | ✅ 38 passed |
-| Coverage | `npx vitest run --config vitest.coverage.config.ts --coverage` | ✅ 85.27 %, thresholds met |
+| Coverage | `npx vitest run --config vitest.coverage.config.ts --coverage` | 85.08 %, thresholds met |
 | Compose config | `docker compose -f ... config` | ✅ valid |
 | Secret scan | CI step | ✅ no `.env`, no secret literals |
 
@@ -297,7 +297,7 @@ Complete list, also maintained in `docs/IMPLEMENTATION_STATUS.md`:
 | 6 | Benchmarks from a memory-starved laptop | Medium | Documented with the environment |
 | 7 | No 1 000-concurrency benchmark | Low | Host could not sustain it; 500 recorded |
 | 8 | Docker images not built during this run | Medium | Compose validated; CI builds them |
-| 9 | Grafana dashboard not visually verified | Low | Provisioning JSON is valid |
+| 9 | ~~Grafana dashboard not visually verified~~ **(resolved)** | Low | Provisioned and query-verified |
 | 10 | No Kubernetes manifests | Low | Out of scope |
 | 11 | Audit retention is manual | Low | Policy documented |
 | 12 | No account lockout on login | Medium | Rate limiting is the only control |
@@ -335,8 +335,8 @@ scenarios A–E · Circuit breaker lifecycle.
 | --- | --- | --- |
 | Workflow/saga crash recovery | Logic + stale-detection query | A live orchestrator kill mid-execution |
 | Distributed tracing | W3C propagation, traceparent parsing | Actual span export (no collector was run) |
-| Grafana dashboard | Provisioning files valid | Visual layout in a browser |
-| Docker images | Compose configuration valid, Dockerfiles complete | An actual `docker build` on this host |
+| Grafana dashboard | *(moved to verified)* Provisioned and every panel query returns live series | — |
+| Docker images | Compose configuration valid, `.dockerignore` added | An actual `docker build` on this host |
 | CI pipeline | Workflow file complete and reviewed | A real GitHub Actions run (no remote) |
 | Load behaviour above 500 concurrency | 100 and 500 recorded | 1 000 (host limit) |
 
@@ -369,7 +369,7 @@ business transaction, compensate it correctly when a step fails, survive a
 dependency outage without losing state, and expose enough telemetry to explain
 what happened.
 
-The audit found ten real defects during implementation and fixed all of them.
+The audit found fourteen real defects during implementation and fixed all of them.
 The items classified as *implemented, not fully verified* are stated as such
 rather than folded into a general claim of completion, and the performance
 section reports the environment's constraint instead of presenting

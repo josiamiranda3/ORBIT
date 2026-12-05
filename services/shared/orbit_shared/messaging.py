@@ -25,6 +25,12 @@ from aio_pika.abc import AbstractChannel, AbstractExchange, AbstractIncomingMess
 
 from orbit_shared.errors import DependencyUnavailableError
 from orbit_shared.logging import get_logger
+from orbit_shared.metrics import (
+    RABBITMQ_DEAD_LETTERED,
+    RABBITMQ_MESSAGES_CONSUMED,
+    RABBITMQ_MESSAGES_PUBLISHED,
+    RABBITMQ_REDELIVERIES,
+)
 
 logger = get_logger(__name__)
 
@@ -145,7 +151,12 @@ class Broker:
 
         async with self._publish_lock:
             # aio-pika with publisher_confirms=True waits for the broker ACK.
-            await exchange_obj.publish(message, routing_key=routing_key)
+            try:
+                await exchange_obj.publish(message, routing_key=routing_key)
+            except Exception:
+                RABBITMQ_MESSAGES_PUBLISHED.labels(exchange=exchange, routing_key=routing_key, outcome="failure").inc()
+                raise
+            RABBITMQ_MESSAGES_PUBLISHED.labels(exchange=exchange, routing_key=routing_key, outcome="success").inc()
 
     async def declare_queue(self, spec: QueueSpec) -> None:
         channel = self._require_channel()
@@ -194,6 +205,8 @@ class Broker:
                     "malformed message dead-lettered",
                     extra={"extra_fields": {"queue": spec.name, "message_id": message.message_id}},
                 )
+                RABBITMQ_MESSAGES_CONSUMED.labels(queue=spec.name, outcome="malformed").inc()
+                RABBITMQ_DEAD_LETTERED.labels(queue=spec.name).inc()
                 await message.nack(requeue=False)
                 return
 
@@ -204,10 +217,12 @@ class Broker:
                         "duplicate message ignored",
                         extra={"extra_fields": {"queue": spec.name, "message_id": message_id}},
                     )
+                    RABBITMQ_MESSAGES_CONSUMED.labels(queue=spec.name, outcome="duplicate").inc()
                     await message.ack()
                     return
 
                 await handler(payload, retry_count)
+                RABBITMQ_MESSAGES_CONSUMED.labels(queue=spec.name, outcome="success").inc()
                 await message.ack()
             except Exception as exc:
                 logger.warning(
@@ -243,8 +258,12 @@ class Broker:
                         ),
                         routing_key=spec.dead_letter_queue,
                     )
+                    RABBITMQ_MESSAGES_CONSUMED.labels(queue=spec.name, outcome="retried").inc()
+                    RABBITMQ_REDELIVERIES.labels(queue=spec.name).inc()
                     await message.ack()
                 else:
+                    RABBITMQ_MESSAGES_CONSUMED.labels(queue=spec.name, outcome="dead_lettered").inc()
+                    RABBITMQ_DEAD_LETTERED.labels(queue=spec.name).inc()
                     await message.nack(requeue=False)
 
         return _callback

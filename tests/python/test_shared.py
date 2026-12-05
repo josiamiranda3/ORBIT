@@ -137,6 +137,74 @@ def test_structured_logger_emits_json(capsys: pytest.CaptureFixture[str]) -> Non
     assert record["level"] == "info"
 
 
+# ---------------------------------------------------------------------------
+# Metrics
+# ---------------------------------------------------------------------------
+def test_metrics_use_the_platform_metric_names() -> None:
+    """The Python services must export the same metric names as the Node side so
+    one Grafana dashboard can query the whole platform."""
+    from prometheus_client import generate_latest
+
+    from orbit_shared import metrics
+
+    # prometheus_client strips the `_total` suffix from Counter._name, so the
+    # assertion is made against the rendered exposition instead.
+    rendered = generate_latest().decode("utf-8")
+    for expected in (
+        "rabbitmq_messages_consumed_total",
+        "rabbitmq_messages_published_total",
+        "rabbitmq_redeliveries_total",
+        "rabbitmq_dead_lettered_total",
+        "outbox_pending_events",
+        "outbox_dispatched_total",
+        "service_request_errors_total",
+    ):
+        assert expected in rendered, f"{expected} is not exported"
+
+    # The label names are what the dashboard queries group by.
+    assert metrics.RABBITMQ_MESSAGES_CONSUMED._labelnames == ("queue", "outcome")
+    assert metrics.OUTBOX_PENDING._labelnames == ("producer",)
+
+
+def test_metric_labels_are_bounded() -> None:
+    """No unbounded identifier may become a label: cardinality blow-ups are how
+    a metrics endpoint takes down Prometheus."""
+    from orbit_shared import metrics
+
+    forbidden = {
+        "request_id",
+        "correlation_id",
+        "trace_id",
+        "event_id",
+        "message_id",
+        "execution_id",
+        "saga_id",
+        "instance",
+    }
+    for metric in (
+        metrics.RABBITMQ_MESSAGES_CONSUMED,
+        metrics.RABBITMQ_MESSAGES_PUBLISHED,
+        metrics.RABBITMQ_REDELIVERIES,
+        metrics.RABBITMQ_DEAD_LETTERED,
+        metrics.OUTBOX_PENDING,
+        metrics.OUTBOX_DISPATCHED,
+        metrics.SERVICE_REQUEST_ERRORS,
+        metrics.SERVICE_HEALTH_STATUS,
+    ):
+        labels = set(metric._labelnames)
+        assert not (labels & forbidden), f"{metric._name} uses an unbounded label: {labels & forbidden}"
+
+
+def test_metric_construction_is_idempotent() -> None:
+    """Re-importing the module must not raise a duplicate-collector error."""
+    import importlib
+
+    from orbit_shared import metrics
+
+    reloaded = importlib.reload(metrics)
+    assert reloaded.RABBITMQ_MESSAGES_CONSUMED is metrics.RABBITMQ_MESSAGES_CONSUMED
+
+
 def test_now_iso_is_utc() -> None:
     assert _now_iso().endswith("+00:00")
 

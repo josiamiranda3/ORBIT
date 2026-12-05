@@ -86,7 +86,7 @@ async function main(): Promise<void> {
   const repository = new OrchestratorRepository(database);
 
   // The broker must never block startup: workflows run from PostgreSQL state.
-  const broker = new Broker({ url: env.RABBITMQ_URL, prefetch: 10, maxRetries: 3 }, logger);
+  const broker = new Broker({ url: env.RABBITMQ_URL, prefetch: 10, maxRetries: 3 }, logger, metrics);
   await broker
     .connect()
     .then(async () => {

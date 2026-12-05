@@ -19,6 +19,7 @@ import { trace, context as otelContext, propagation, SpanKind, SpanStatusCode } 
 import { randomUUID } from 'node:crypto';
 import { DependencyUnavailableError } from '../errors.js';
 import type { EventEnvelope } from '../events/contracts.js';
+import type { Metrics } from '../observability/metrics.js';
 
 export interface BrokerConfig {
   url: string;
@@ -60,22 +61,34 @@ export interface PublishOptions {
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class Broker {
+  /** Optional metrics sink; wired by the process that owns the broker. */
+  private metrics: Metrics | undefined;
   private model: ChannelModel | undefined;
   private publishChannel: ConfirmChannel | undefined;
   private readonly consumers: Array<{ tag: string; channel: ConfirmChannel; queue: string }> = [];
   private readonly config: BrokerConfig;
   private readonly logger: Logger | undefined;
   private closing = false;
+  /**
+   * A ConfirmChannel can close independently of its connection (a channel-level
+   * error does not necessarily tear down the socket). Publishing on a closed
+   * channel throws 'Channel closed', so its liveness is tracked explicitly and
+   * a dead channel forces a full reconnect.
+   */
+  private channelAlive = false;
+  /** Serialises reconnection so concurrent publishes share one attempt. */
+  private connecting: Promise<void> | undefined;
   private publishSeq = 0;
 
-  public constructor(config: BrokerConfig, logger?: Logger) {
+  public constructor(config: BrokerConfig, logger?: Logger, metrics?: Metrics) {
     this.config = config;
     this.logger = logger;
+    this.metrics = metrics;
   }
 
   public get connected(): boolean {
-    return this.model !== undefined && this.publishChannel !== undefined;
-  }
+    return this.model !== undefined && this.publishChannel !== undefined && this.channelAlive;
+ }
 
   public async connect(): Promise<void> {
     if (this.connected) return;
@@ -98,12 +111,23 @@ export class Broker {
         }
       });
       this.publishChannel = await model.createConfirmChannel();
+      this.channelAlive = true;
       this.publishChannel.on('error', (error) => {
         this.logger?.error({ event: 'broker.channel.error', err: error }, 'RabbitMQ publish channel error');
+      });
+      this.publishChannel.on('close', () => {
+        this.channelAlive = false;
+        this.publishChannel = undefined;
+        if (!this.closing) {
+          this.logger?.warn({ event: 'broker.channel.closed' }, 'RabbitMQ publish channel closed; will reconnect on next publish');
+        }
       });
       await this.declareTopology();
       this.logger?.info({ event: 'broker.connected' }, 'connected to RabbitMQ');
     } catch (error) {
+      this.channelAlive = false;
+      this.publishChannel = undefined;
+      this.model = undefined;
       throw new DependencyUnavailableError('rabbitmq', error);
     }
   }
@@ -201,8 +225,10 @@ export class Broker {
         );
       });
       span.setStatus({ code: SpanStatusCode.OK });
+      this.metrics?.rabbitmqMessagesPublished.inc({ exchange: options.exchange, routing_key: options.routingKey, outcome: 'success' });
     } catch (error) {
       span.setStatus({ code: SpanStatusCode.ERROR, message: error instanceof Error ? error.message : 'publish failed' });
+      this.metrics?.rabbitmqMessagesPublished.inc({ exchange: options.exchange, routing_key: options.routingKey, outcome: 'failure' });
       throw new DependencyUnavailableError('rabbitmq-publish', error);
     } finally {
       span.end();
@@ -254,6 +280,8 @@ export class Broker {
       payload = JSON.parse(message.content.toString('utf8')) as unknown;
     } catch {
       this.logger?.error({ event: 'broker.message.malformed', queue, delivery_tag: message.fields.deliveryTag }, 'unparseable message sent to DLQ');
+      this.metrics?.rabbitmqMessagesConsumed.inc({ queue, outcome: 'malformed' });
+      this.metrics?.deadLetterTotal.inc({ queue });
       channel.nack(message, false, false);
       return;
     }
@@ -277,6 +305,7 @@ export class Broker {
       await otelContext.with(trace.setSpan(otelContext.active(), span), () => handler(payload, { message, retryCount, correlationId }));
       channel.ack(message);
       span.setStatus({ code: SpanStatusCode.OK });
+      this.metrics?.rabbitmqMessagesConsumed.inc({ queue, outcome: 'success' });
     } catch (error) {
       const maxRetries = this.config.maxRetries ?? 3;
       span.setStatus({ code: SpanStatusCode.ERROR, message: error instanceof Error ? error.message : 'handler failed' });
@@ -294,6 +323,8 @@ export class Broker {
             { persistent: true, contentType: 'application/json', messageId, correlationId, headers: nextHeaders },
           );
           channel.ack(message);
+          this.metrics?.rabbitmqMessagesConsumed.inc({ queue, outcome: 'retried' });
+          this.metrics?.redeliveriesTotal.inc({ queue });
           this.logger?.warn({ event: 'broker.message.retried', queue, retry_count: retryCount + 1 }, 'handler failed; message requeued via DLX');
         } catch (publishError) {
           this.logger?.error({ event: 'broker.message.retry_failed', queue, err: publishError }, 'could not requeue; nacking to DLQ');
@@ -301,6 +332,8 @@ export class Broker {
         }
       } else {
         this.logger?.error({ event: 'broker.message.dead_lettered', queue, retry_count: retryCount }, 'handler failed after max retries; dead-lettered');
+        this.metrics?.rabbitmqMessagesConsumed.inc({ queue, outcome: 'dead_lettered' });
+        this.metrics?.deadLetterTotal.inc({ queue });
         channel.nack(message, false, false);
       }
     } finally {
@@ -338,6 +371,7 @@ export class Broker {
 
   public async close(): Promise<void> {
     this.closing = true;
+    this.channelAlive = false;
     for (const consumer of this.consumers) {
       try {
         await consumer.channel.cancel(consumer.tag);
@@ -361,11 +395,34 @@ export class Broker {
   }
 
   private async requireChannel(): Promise<ConfirmChannel> {
-    if (!this.publishChannel) {
-      await this.connectWithRetry();
+    if (!this.channelAlive || this.publishChannel === undefined) {
+      await this.reconnect();
     }
-    if (!this.publishChannel) throw new DependencyUnavailableError('rabbitmq', new Error('channel unavailable'));
+    if (!this.publishChannel || !this.channelAlive) {
+      throw new DependencyUnavailableError('rabbitmq', new Error('channel unavailable'));
+    }
     return this.publishChannel;
+  }
+
+  /**
+   * Reconnects once, even under concurrent publishers. Without the shared
+   * promise, a burst of failed publishes would each open a connection.
+   */
+  private async reconnect(): Promise<void> {
+    if (this.connecting) {
+      await this.connecting;
+      return;
+    }
+    this.connecting = (async () => {
+      // Drop any half-dead state before reconnecting.
+      this.channelAlive = false;
+      this.publishChannel = undefined;
+      this.model = undefined;
+      await this.connectWithRetry();
+    })().finally(() => {
+      this.connecting = undefined;
+    });
+    await this.connecting;
   }
 
   private async connectWithRetry(): Promise<void> {

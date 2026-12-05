@@ -69,9 +69,9 @@ verified · **PI** = partially implemented · **NI** = not implemented
 | Observability — structured logs | IV | JSON shape + redaction tests (both runtimes) |
 | Observability — metrics | IV | All 12 required families asserted present |
 | Observability — tracing | INV | W3C propagation implemented and unit tested; **no collector was run, so no trace was exported end to end** |
-| Observability — Grafana dashboard | INV | Provisioning files exist and are valid JSON; **not opened in a browser during verification** |
+| Observability — Grafana dashboard | IV | Provisioned into the ORBIT folder; all 13 panel queries return live series |
 | Security — secrets not committed | IV | CI check; `.env` ignored |
-| Docker images | INV | Compose config validated; **images were not built during this run** (see note) |
+| Docker images | INV | Compose config validated and .dockerignore added; **images were not built during this run** (see note) |
 | CI pipeline | INV | Workflow written; **not executed on GitHub** (no remote) |
 | Performance benchmarks | PI | Measured, but the host was memory-constrained; see `docs/PERFORMANCE.md` |
 
@@ -93,10 +93,10 @@ verified · **PI** = partially implemented · **NI** = not implemented
 
 | Suite | Count | Status |
 | --- | --- | --- |
-| Vitest unit | 301 | ✅ passing |
+| Vitest unit | 309 | passing |
 | Vitest integration | 37 | ✅ passing (real PG/Redis/RabbitMQ) |
-| Pytest | 46 | ✅ passing |
-| **Total automated** | **390** | |
+| Pytest | 49 | passing |
+| **Total automated** | **396** | |
 | Coverage (unit + integration) | 85.26 % lines | ✅ above the 85 % target |
 
 ## Demonstration results
@@ -122,7 +122,7 @@ Evidence: `artifacts/reports/`.
 | Ruff lint | `ruff check services tests` | ✅ all passed |
 | Ruff format | `ruff format --check services tests` | ✅ 24 files formatted |
 | Mypy | `mypy services/shared/orbit_shared services/*/app` | ✅ 0 errors (run per package; three packages are named `app`) |
-| Pytest | `pytest tests/python` | ✅ 46 passed |
+| Pytest | `pytest tests/python` | 49 passed |
 | Vitest | `npx vitest run` | ✅ 301 passed |
 | Vitest integration | `npx vitest run --config vitest.integration.config.ts` | ✅ 37 passed |
 | Compose config | `docker compose config` | ✅ valid |
@@ -150,6 +150,23 @@ Recorded because they show what the verification actually caught:
    N=2¹⁵, so password hashing threw.
 10. **Saga transition gap.** `STARTED → COMPENSATING` was not in the table, so a
     failure on the first step crashed the engine.
+11. **Broker never reconnected.** A channel-level close left the broker believing
+    it was connected, so every outbox publish failed with `Channel closed` while
+    workflows still appeared to succeed (the engine falls back to a direct
+    publish that also failed silently into the log). Fixed by tracking channel
+    liveness and serialising reconnects.
+12. **Four metrics declared but never populated.** `service_instances_registered`,
+    `rabbitmq_messages_consumed_total`, `rabbitmq_redeliveries_total` and
+    `rabbitmq_dead_lettered_total` had no producer, so the corresponding
+    dashboard panels were empty. Fixed by wiring the registry sweep and both
+    brokers (Node and Python).
+13. **Prometheus scraped the wrong ports.** Targets used the container-internal
+    ports (8080/8081/…) instead of the published host ports (18080/18081/…), so
+    every target was `down` — and 8080 belongs to an unrelated project on this
+    host. Fixed by aligning the scrape config with `.env`.
+14. **Grafana dashboard referenced but absent.** `docs/OBSERVABILITY.md` named
+    `orbit-operations.json`, which did not exist. Written and then verified by
+    provisioning it and running every panel query against Prometheus.
 
 ## Known limitations (complete list)
 
@@ -163,7 +180,7 @@ Recorded because they show what the verification actually caught:
 | 6 | Benchmarks are on a memory-starved laptop | Numbers understate capacity | Documented with the environment |
 | 7 | No 1 000-concurrent benchmark | Host could not sustain it | 500-concurrent result recorded |
 | 8 | Docker images not built locally | Build correctness unverified locally | CI job covers it; Compose config validated |
-| 9 | Grafana dashboard not visually verified | Layout unknown | Provisioning files are valid JSON |
+| 9 | *(resolved)* Grafana dashboard provisioned and its queries verified against live data | Low | Provisioning JSON + query results |
 | 10 | No Kubernetes manifests | Deployment is Compose-based | Out of scope by design |
 | 11 | Audit retention is manual | `audit_logs` grows unbounded | Retention policy documented |
 | 12 | No account lockout on login | Brute force mitigated only by rate limiting | Documented |

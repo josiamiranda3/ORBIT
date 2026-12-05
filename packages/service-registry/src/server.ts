@@ -84,6 +84,7 @@ async function main(): Promise<void> {
 
   const prober = new HealthProber(repository, logger, {
     lockBackend: redis,
+    metrics,
     probe: { timeoutMs: env.REGISTRY_PROBE_TIMEOUT_MS, concurrency: env.REGISTRY_PROBE_CONCURRENCY },
   });
 

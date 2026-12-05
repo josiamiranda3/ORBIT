@@ -130,8 +130,7 @@ infra/grafana/provisioning/dashboards/dashboards.yml
 infra/grafana/dashboards/orbit-operations.json
 ```
 
-The datasource points at Prometheus; the dashboard provider loads JSON from
-`/var/lib/grafana/dashboards`. The dashboard is organised by audience:
+The datasource points at Prometheus; the dashboard provider loads JSON from `/var/lib/grafana/dashboards`. The dashboard is **provisioned and verified**: it appears under the ORBIT folder and all thirteen panel queries return live series against a running stack. It is organised by audience:
 
 | Row | Panels |
 | --- | --- |
@@ -170,6 +169,14 @@ specific:
 | Outbox backlog | `outbox_pending_events > 100` for 5m | Broker or dispatcher stuck |
 | DLQ growth | `increase(rabbitmq_messages_consumed_total{outcome="dead_lettered"}[5m]) > 0` | A consumer is broken |
 | No healthy instances | `sum(service_instances_registered{status="HEALTHY"}) == 0` | Total outage |
+
+## Scrape configuration
+
+Prometheus runs in a container while the services run on the host, so the scrape
+targets use `host.docker.internal` with the **published** host ports
+(`18080`, `18081`, `18082`, `18091-18093`), not the container-internal ones.
+Getting this wrong is silent: the targets simply report `down` while everything
+else looks healthy. Verified with `/api/v1/targets` — all seven up.
 
 ## Local access
 

@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal, cast
 
 from orbit_shared.logging import get_logger
+from orbit_shared.metrics import OUTBOX_DISPATCHED, OUTBOX_PENDING
 
 logger = get_logger(__name__)
 
@@ -413,6 +414,7 @@ class OutboxDispatcher:
                         {"id": row["id"]},
                     )
                     published += 1
+                    OUTBOX_DISPATCHED.labels(producer=row["producer"], outcome="success").inc()
                 except Exception as exc:
                     status = "FAILED" if int(row["attempts"]) >= self._max_attempts else "PENDING"
                     await session.execute(
@@ -442,8 +444,13 @@ class OutboxDispatcher:
         return published
 
     async def pending_count(self) -> int:
-        row = await self._database.fetch_one("SELECT count(*) AS pending FROM outbox_events WHERE status = 'PENDING'")
-        return int(row["pending"]) if row else 0
+        row = await self._database.fetch_one(
+            "SELECT count(*) AS pending FROM outbox_events WHERE status IN ('PENDING','DISPATCHING')"
+        )
+        pending = int(row["pending"]) if row else 0
+        # Publish the backlog so the dashboard can alert on a stuck dispatcher.
+        OUTBOX_PENDING.labels(producer=self._producer).set(pending)
+        return pending
 
     def start(self) -> None:
         import asyncio
@@ -456,6 +463,9 @@ class OutboxDispatcher:
             while not self._stopping:
                 try:
                     await self.dispatch_once()
+                    # Refresh the backlog gauge every cycle so a stalled
+                    # dispatcher is visible on the dashboard.
+                    await self.pending_count()
                 except Exception as exc:
                     logger.error("outbox loop error", extra={"extra_fields": {"error": str(exc)[:200]}})
                 await asyncio.sleep(self._poll_interval)

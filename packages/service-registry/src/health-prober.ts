@@ -11,8 +11,8 @@
  *   explicit health state machine in domain.ts.
  */
 import type { Logger } from 'pino';
-import { DistributedLock, type LockBackend } from '@orbit/core';
-import { HEALTH_THRESHOLDS, nextHealthStatus, type HealthStatus, type ServiceInstanceRecord } from './domain.js';
+import { DistributedLock, type LockBackend, type Metrics } from '@orbit/core';
+import { HEALTH_STATUSES, HEALTH_THRESHOLDS, nextHealthStatus, type HealthStatus, type ServiceInstanceRecord } from './domain.js';
 import type { RegistryRepository } from './repository.js';
 
 export interface ProbeResult {
@@ -79,9 +79,12 @@ export class HealthProber {
   private timer: NodeJS.Timeout | undefined;
   private running = false;
 
-  public constructor(repository: RegistryRepository, logger: Logger, options: { lockBackend?: LockBackend; probe?: ProbeOptions } = {}) {
+  private readonly metrics: Metrics | undefined;
+
+  public constructor(repository: RegistryRepository, logger: Logger, options: { lockBackend?: LockBackend; probe?: ProbeOptions; metrics?: Metrics } = {}) {
     this.repository = repository;
     this.logger = logger;
+    this.metrics = options.metrics;
     this.options = {
       timeoutMs: options.probe?.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS,
       concurrency: options.probe?.concurrency ?? DEFAULT_CONCURRENCY,
@@ -162,6 +165,18 @@ export class HealthProber {
             if (status === 'HEALTHY') healthy += 1;
             else if (status === 'DEGRADED') degraded += 1;
             else unhealthy += 1;
+
+            // Publish the per-instance health state so the fleet can be
+            // observed without querying the database. The previous status label
+            // is cleared so a transition does not leave a stale series at 1.
+            if (this.metrics) {
+              for (const candidate of HEALTH_STATUSES) {
+                this.metrics.serviceHealthStatus.set(
+                  { service_name: instance.serviceName, instance_id: instance.instanceId, status: candidate },
+                  candidate === status ? 1 : 0,
+                );
+              }
+            }
           } finally {
             if (this.lock && handle) await this.lock.release(handle).catch(() => undefined);
           }
@@ -169,6 +184,15 @@ export class HealthProber {
       });
 
       await Promise.all(workers);
+
+      // Fleet-level gauge: how many instances exist per health state. Emitted
+      // after the sweep so the value matches the transition that just happened.
+      if (this.metrics) {
+        const summary = await this.repository.healthSummary();
+        for (const status of HEALTH_STATUSES) {
+          this.metrics.serviceInstancesRegistered.set({ service_name: '*', status }, summary.byStatus[status] ?? 0);
+        }
+      }
 
       const expired = await this.repository.expireStaleInstances();
       if (expired.length > 0) {

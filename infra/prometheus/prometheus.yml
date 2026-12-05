@@ -6,11 +6,24 @@ global:
 
 rule_files: []
 
+# ---------------------------------------------------------------------------
+# Scrape targets
+#
+# Prometheus runs in a container; the ORBIT services run on the host and are
+# published on the dedicated ORBIT port range (see .env). The targets therefore
+# use `host.docker.internal` with the HOST ports, not the container-internal ones
+# (8080/8081/8082/8091-8093), which are the ports *inside* the service
+# containers when the full compose stack is used.
+#
+# If you run the services with `docker-compose.services.yml`, replace
+# `host.docker.internal` with the compose service names and use the internal
+# ports instead.
+# ---------------------------------------------------------------------------
 scrape_configs:
   - job_name: orbit-api-gateway
     metrics_path: /metrics
     static_configs:
-      - targets: ["host.docker.internal:8080"]
+      - targets: ["host.docker.internal:18080"]
         labels:
           service: api-gateway
           component: gateway
@@ -18,7 +31,7 @@ scrape_configs:
   - job_name: orbit-service-registry
     metrics_path: /metrics
     static_configs:
-      - targets: ["host.docker.internal:8081"]
+      - targets: ["host.docker.internal:18081"]
         labels:
           service: service-registry
           component: registry
@@ -26,19 +39,33 @@ scrape_configs:
   - job_name: orbit-orchestrator
     metrics_path: /metrics
     static_configs:
-      - targets: ["host.docker.internal:8082"]
+      - targets: ["host.docker.internal:18082"]
         labels:
           service: orchestrator
           component: orchestrator
 
-  - job_name: orbit-microservices
+  - job_name: orbit-payment-service
     metrics_path: /metrics
     static_configs:
-      - targets:
-          - "host.docker.internal:8091"
-          - "host.docker.internal:8092"
-          - "host.docker.internal:8093"
+      - targets: ["host.docker.internal:18091"]
         labels:
+          service: payment-service
+          component: microservice
+
+  - job_name: orbit-inventory-service
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:18092"]
+        labels:
+          service: inventory-service
+          component: microservice
+
+  - job_name: orbit-notification-service
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:18093"]
+        labels:
+          service: notification-service
           component: microservice
 
   - job_name: prometheus

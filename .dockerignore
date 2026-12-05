@@ -1,0 +1,56 @@
+# ---------------------------------------------------------------------------
+# Docker build context exclusions.
+#
+# Without this, `docker build .` would copy the host's node_modules, .venv and
+# artifacts into the context — turning a ~2 MB context into ~1 GB of uploaded
+# data, and (worse) risking host-native binaries shadowing the image's own.
+# ---------------------------------------------------------------------------
+
+# Node
+node_modules/
+**/node_modules/
+**/dist/
+**/*.tsbuildinfo
+coverage/
+
+# Python
+.venv/
+venv/
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+*.egg-info/
+
+# Local state and evidence
+artifacts/
+logs/
+*.log
+
+# Environment and secrets — never part of an image
+.env
+.env.*
+!.env.example
+
+# Editor / OS noise
+.git/
+.gitignore
+.github/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Documentation and tests are not needed to build the runtime images
+docs/
+tests/
+scripts/
+*.md
+!README.md
+
+# Local-only compose overrides
+docker-compose.override.yml
+docker-compose.*.local.yml
