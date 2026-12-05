@@ -34,7 +34,7 @@ both. `artifacts/reports/` contains the raw evidence produced by the last run.
 | Resilience | Circuit breaker (CLOSED/OPEN/HALF_OPEN), exponential backoff with jitter, timeouts, distributed locks with fencing tokens |
 | Observability | Structured JSON logs with correlation ids, OpenTelemetry tracing, 12 Prometheus metric families, provisioned Grafana dashboard |
 | Data | PostgreSQL with per-service databases, JSONB, check constraints, partial indexes, optimistic concurrency |
-| Quality | 396 automated tests, 85.1% line coverage, ESLint, TypeScript strict, Ruff, Mypy, GitHub Actions |
+| Quality | 396 automated tests + 4 live verification suites, 85.1% line coverage, ESLint, TypeScript strict, Ruff, Mypy, GitHub Actions |
 
 ---
 
@@ -319,7 +319,7 @@ Latest run:
 | Vitest unit | 309 | pass |
 | Vitest integration | 38 | pass |
 | Pytest | 49 | pass |
-| Coverage (unit + integration) | - | **85.1% lines** |
+| Coverage (unit + integration) | - | **85.07% lines** |
 
 Details, including how resilience and security are tested:
 [`docs/TESTING.md`](docs/TESTING.md).

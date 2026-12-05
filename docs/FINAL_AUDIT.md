@@ -52,7 +52,15 @@ ESLint; Docker Compose, GitHub Actions.
   process: CLOSED → OPEN → blocked in 5 ms → HALF_OPEN → CLOSED (Scenario C).
 * Discovery registers, expires, excludes and restores instances (Scenario D).
 * Duplicate notifications are deduplicated; the ledger holds one row (Scenario E).
-* 347 Node tests and 49 Python tests pass; 85.08 % line coverage.
+* A **second orchestrator process** detects an execution abandoned by a dead
+  instance and resumes it to `COMPLETED` with all four steps terminal
+  (Scenario F, 6/6 assertions).
+* All six services export OpenTelemetry spans to a live Jaeger collector, and a
+  single trace spans `api-gateway → payment-service → service-registry` with 21
+  spans (4/4 assertions).
+* Both Docker images build, start against live PostgreSQL, serve real traffic,
+  expose `/metrics` and shut down gracefully in ~1.1 s.
+* 347 Node tests and 49 Python tests pass; 85.07 % line coverage.
 
 ---
 
@@ -72,8 +80,9 @@ ESLint; Docker Compose, GitHub Actions.
 | Event types | 17 |
 | Documentation files | 26 (including 8 ADRs) |
 | Mermaid diagrams | 12 |
-| Automated tests | 396 (309 unit + 38 integration + 49 Python) |
-| Coverage (lines) | **85.1 %** |
+| Verified demonstration suites | 4 (scenarios, breaker, recovery, tracing) |
+| Automated tests | 396 (309 unit + 38 integration + 49 Python) plus 4 verification suites |
+| Coverage (lines) | **85.07 %** |
 
 Precise test totals by runner: Vitest unit 309, Vitest integration 38, Pytest 49 = 396. The combined coverage run reports 347 because a few test files are counted once across both configs.
 = 396. The combined coverage run reports 347 because a few test files are counted
@@ -94,7 +103,7 @@ once across both configs.
 | Pytest | `pytest tests/python -q` | 49 passed |
 | Vitest (unit) | `npx vitest run` | 309 passed |
 | Vitest (integration) | `npx vitest run --config vitest.integration.config.ts` | ✅ 38 passed |
-| Coverage | `npx vitest run --config vitest.coverage.config.ts --coverage` | 85.08 %, thresholds met |
+| Coverage | `npx vitest run --config vitest.coverage.config.ts --coverage` | 85.07 %, thresholds met |
 | Compose config | `docker compose -f ... config` | ✅ valid |
 | Secret scan | CI step | ✅ no `.env`, no secret literals |
 
@@ -338,8 +347,8 @@ scenarios A–E · Circuit breaker lifecycle.
 | Workflow/saga crash recovery | *(moved to verified)* real second orchestrator process resumed an abandoned execution | - |
 | Distributed tracing | *(moved to verified)* all 6 services export spans; a single trace spans gateway -> payment -> registry | - |
 | Grafana dashboard | *(moved to verified)* Provisioned and every panel query returns live series | — |
-| Docker images | *(moved to verified)* built and smoke-tested locally | - |
-| CI pipeline | Workflow file complete and reviewed | A real GitHub Actions run (no remote) |
+| Docker images | `docker build -f Dockerfile.*` then run | 2 images built, started, served traffic, graceful shutdown |
+| CI pipeline | workflow validation | YAML valid, 6 jobs, all referenced scripts exist; not run on GitHub |
 | Load behaviour above 500 concurrency | 100 and 500 recorded | 1 000 (host limit) |
 
 ### PARTIALLY IMPLEMENTED
@@ -368,8 +377,9 @@ any frontend (prohibited by requirement).
 
 The system is functional: six independent services coordinate a four-step
 business transaction, compensate it correctly when a step fails, survive a
-dependency outage without losing state, and expose enough telemetry to explain
-what happened.
+dependency outage without losing state, hand an interrupted execution to a
+surviving orchestrator instance, and expose traces, metrics and logs that
+explain what happened.
 
 The audit found seventeen real defects during implementation and fixed all of them.
 The items classified as *implemented, not fully verified* are stated as such
