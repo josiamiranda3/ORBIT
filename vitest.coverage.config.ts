@@ -41,6 +41,11 @@ export default defineConfig({
         // Process entrypoints: wiring only, verified by the E2E and demo suites
         // (they cannot be imported without binding ports and opening pools).
         'packages/*/src/server.ts',
+        // Tracing bootstrap: runs before any module is imported, so importing it
+        // in a unit test would initialise the OTel SDK as a side effect. Its
+        // behaviour is verified by scripts/verify-tracing.ts against a real
+        // collector.
+        'packages/*/src/instrumentation.ts',
         // Requires a live OTLP collector to exercise.
         'packages/core/src/observability/tracing.ts',
         'packages/*/src/**/*.d.ts',

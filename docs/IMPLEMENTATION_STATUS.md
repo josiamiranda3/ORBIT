@@ -206,7 +206,7 @@ Recorded because they show what the verification actually caught:
 | --- | --- | --- | --- |
 | 1 | Single-node Redis | Lock and rate-limit availability depends on one instance | Documented; Redis Cluster requires slot-aware Lua |
 | 2 | Service-auth nonce cache is per process | Replay protection is per instance, not global | Move nonces to Redis for multi-instance services |
-| 3 | Workflow execution is in-process | A crash needs the recovery loop (≥60 s by default) | Recovery is implemented and tested in isolation |
+| 3 | Workflow execution is in-process | A crash needs the recovery loop (60 s default) | Recovery verified against a real second orchestrator process (`scripts/demo-recovery.ts`) |
 | 4 | Recovery is at-least-once | A step can be re-executed after a crash | Deterministic idempotency keys make it safe |
 | 5 | AMQP trace propagation is a link, not a parent | Traces show the hop as related spans | Transport limitation |
 | 6 | Benchmarks are on a memory-starved laptop | Numbers understate capacity | Documented with the environment |
