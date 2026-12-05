@@ -19,6 +19,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { DEV_ADMIN_EMAIL, DEV_ADMIN_PASSWORD, DEV_JWT_SECRET, DEV_SERVICE_AUTH_SECRET } from './dev-credentials.js';
 
 const root = process.cwd();
 const ORCHESTRATOR = 'http://localhost:18082';
@@ -64,8 +65,8 @@ async function readToken(): Promise<string> {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      email: process.env['BOOTSTRAP_ADMIN_EMAIL'] ?? 'admin@orbit.local',
-      password: process.env['BOOTSTRAP_ADMIN_PASSWORD'] ?? 'OrbitAdmin!2024',
+      email: process.env['BOOTSTRAP_ADMIN_EMAIL'] ?? DEV_ADMIN_EMAIL,
+      password: process.env['BOOTSTRAP_ADMIN_PASSWORD'] ?? DEV_ADMIN_PASSWORD,
     }),
   });
   const body = (await response.json()) as { data?: { accessToken?: string } };
@@ -108,10 +109,10 @@ async function main(): Promise<void> {
         REDIS_URL: 'redis://localhost:56379/0',
         RABBITMQ_URL: 'amqp://orbit:orbit_local_password@localhost:55672/',
         REGISTRY_URL: 'http://localhost:18081',
-        JWT_SECRET: 'change-me-dev-only-jwt-secret-0000000000000000000000000000',
+        JWT_SECRET: DEV_JWT_SECRET,
         JWT_ISSUER: 'orbit',
         JWT_AUDIENCE: 'orbit-api',
-        SERVICE_AUTH_SECRET: 'change-me-dev-only-service-secret-00000000000000000000000',
+        SERVICE_AUTH_SECRET: DEV_SERVICE_AUTH_SECRET,
         MIGRATIONS_DIR: path.join(root, 'packages/orchestrator/migrations'),
         PYTHONPATH: pythonPath,
       },

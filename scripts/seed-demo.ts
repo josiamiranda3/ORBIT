@@ -8,13 +8,14 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import pg from 'pg';
+import { DEV_ADMIN_EMAIL, DEV_ADMIN_PASSWORD, DEV_SERVICE_AUTH_SECRET } from './dev-credentials.js';
 
 const GATEWAY = process.env['GATEWAY_URL'] ?? 'http://localhost:18080';
 const REGISTRY = process.env['REGISTRY_URL'] ?? 'http://localhost:18081';
 const ORCHESTRATOR = process.env['ORCHESTRATOR_URL'] ?? 'http://localhost:18082';
-const SERVICE_AUTH_SECRET = process.env['SERVICE_AUTH_SECRET'] ?? 'change-me-dev-only-service-secret-00000000000000000000000';
-const ADMIN_EMAIL = process.env['BOOTSTRAP_ADMIN_EMAIL'] ?? 'admin@orbit.local';
-const ADMIN_PASSWORD = process.env['BOOTSTRAP_ADMIN_PASSWORD'] ?? 'OrbitAdmin!2024';
+const SERVICE_AUTH_SECRET = process.env['SERVICE_AUTH_SECRET'] ?? DEV_SERVICE_AUTH_SECRET;
+const ADMIN_EMAIL = process.env['BOOTSTRAP_ADMIN_EMAIL'] ?? DEV_ADMIN_EMAIL;
+const ADMIN_PASSWORD = process.env['BOOTSTRAP_ADMIN_PASSWORD'] ?? DEV_ADMIN_PASSWORD;
 
 const SCRYPT = { N: 2 ** 15, r: 8, p: 1 };
 

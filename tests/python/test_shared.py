@@ -138,6 +138,50 @@ def test_structured_logger_emits_json(capsys: pytest.CaptureFixture[str]) -> Non
 
 
 # ---------------------------------------------------------------------------
+# Production secret guard
+# ---------------------------------------------------------------------------
+def test_production_refuses_a_committed_development_secret() -> None:
+    """A deployed service must not sign tokens with a value published in the repo."""
+    import pytest
+
+    from orbit_shared.config import BaseServiceSettings
+
+    with pytest.raises(ValueError, match="jwt_secret"):
+        BaseServiceSettings(
+            service_name="x",
+            environment="production",
+            database_url="postgresql+asyncpg://u@h/d",
+            jwt_secret="change-me-dev-only-jwt-secret-0000000000000000",
+            service_auth_secret="a" * 40,
+        )
+
+
+def test_production_accepts_a_real_secret() -> None:
+    from orbit_shared.config import BaseServiceSettings
+
+    settings = BaseServiceSettings(
+        service_name="x",
+        environment="production",
+        database_url="postgresql+asyncpg://u@h/d",
+        jwt_secret="a-real-production-secret-value-0000000000",
+        service_auth_secret="b" * 40,
+    )
+    assert settings.is_production is True
+
+
+def test_development_allows_the_committed_secret() -> None:
+    from orbit_shared.config import BaseServiceSettings
+
+    settings = BaseServiceSettings(
+        service_name="x",
+        database_url="postgresql+asyncpg://u@h/d",
+        jwt_secret="change-me-dev-only-jwt-secret-0000000000000000",
+        service_auth_secret="b" * 40,
+    )
+    assert settings.is_production is False
+
+
+# ---------------------------------------------------------------------------
 # Metrics
 # ---------------------------------------------------------------------------
 def test_metrics_use_the_platform_metric_names() -> None:

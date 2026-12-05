@@ -6,6 +6,10 @@ import {
   InMemoryRateLimiter,
   RedisRateLimiter,
   withDeadline,
+  assertProductionSecrets,
+  loadConfig,
+  baseEnvSchema,
+  ConfigurationError,
   InfrastructureTimeoutError,
   computeBackoffDelay,
   retry,
@@ -350,6 +354,37 @@ describe('distributed lock', () => {
     const lock = new DistributedLock(backend);
     const result = await lock.withLock('resource', async () => 'critical');
     expect(result).toBe('critical');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Production secret guard
+// ---------------------------------------------------------------------------
+describe('assertProductionSecrets', () => {
+  const base = { SERVICE_NAME: 'api-gateway', NODE_ENV: 'production' };
+  const devJwt = 'change-me-dev-only-jwt-secret-0000000000000000000000000000';
+  const realJwt = 'a-real-production-secret-000000000000000000000000';
+
+  it('refuses a committed development secret in production', () => {
+    expect(() => assertProductionSecrets({ ...base, JWT_SECRET: devJwt, SERVICE_AUTH_SECRET: realJwt })).toThrow(ConfigurationError);
+  });
+
+  it('names the offending key so the operator can fix it', () => {
+    expect(() => assertProductionSecrets({ ...base, JWT_SECRET: devJwt, SERVICE_AUTH_SECRET: realJwt })).toThrow(/JWT_SECRET/);
+  });
+
+  it('accepts real secrets in production', () => {
+    expect(() => assertProductionSecrets({ ...base, JWT_SECRET: realJwt, SERVICE_AUTH_SECRET: realJwt })).not.toThrow();
+  });
+
+  it('allows the development secret outside production', () => {
+    expect(() =>
+      assertProductionSecrets({ SERVICE_NAME: 'api-gateway', NODE_ENV: 'development', JWT_SECRET: devJwt, SERVICE_AUTH_SECRET: devJwt }),
+    ).not.toThrow();
+  });
+
+  it('is wired into loadConfig, not just callable', () => {
+    expect(() => loadConfig(baseEnvSchema, { ...base, JWT_SECRET: devJwt, SERVICE_AUTH_SECRET: realJwt })).toThrow(ConfigurationError);
   });
 });
 

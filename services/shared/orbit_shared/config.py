@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -70,6 +70,32 @@ class BaseServiceSettings(BaseSettings):
     @classmethod
     def _normalize_log_level(cls, value: str) -> str:
         return value.upper()
+
+    @model_validator(mode="after")
+    def _refuse_development_secrets_in_production(self) -> BaseServiceSettings:
+        """Refuses to start in production with a committed development secret.
+
+        The schema only enforced a minimum length, so a deployed service would
+        happily sign tokens with a value published in this repository - every
+        attacker could forge an identity from the source alone. Failing at boot is
+        much safer than failing on the first authentication.
+        """
+        if self.environment != "production":
+            return self
+
+        markers = ("change-me", "dev-only", "ci-only", "orbit_local_password", "example-secret")
+        offenders = [
+            name
+            for name, value in (("jwt_secret", self.jwt_secret), ("service_auth_secret", self.service_auth_secret))
+            if any(marker in value.lower() for marker in markers)
+        ]
+        if offenders:
+            joined = ", ".join(offenders)
+            raise ValueError(
+                f"{joined}: refuses the committed development value in production; "
+                "supply a real secret via the environment"
+            )
+        return self
 
     @property
     def is_production(self) -> bool:

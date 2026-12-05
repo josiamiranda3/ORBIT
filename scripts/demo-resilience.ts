@@ -18,6 +18,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdir, open, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { DEV_ADMIN_EMAIL, DEV_ADMIN_PASSWORD, DEV_JWT_SECRET, DEV_SERVICE_AUTH_SECRET } from './dev-credentials.js';
 
 const GATEWAY = 'http://localhost:18080';
 const PAYMENT_PORT = 18091;
@@ -104,10 +105,10 @@ async function startPaymentService(): Promise<void> {
       PORT: String(PAYMENT_PORT),
       DATABASE_URL: 'postgresql+asyncpg://orbit:orbit_local_password@localhost:55432/orbit_payment',
       RABBITMQ_URL: 'amqp://orbit:orbit_local_password@localhost:55672/',
-      JWT_SECRET: 'change-me-dev-only-jwt-secret-0000000000000000000000000000',
+      JWT_SECRET: DEV_JWT_SECRET,
       JWT_ISSUER: 'orbit',
       JWT_AUDIENCE: 'orbit-api',
-      SERVICE_AUTH_SECRET: 'change-me-dev-only-service-secret-00000000000000000000000',
+      SERVICE_AUTH_SECRET: DEV_SERVICE_AUTH_SECRET,
       REGISTRY_URL: 'http://localhost:18081',
       REGISTRY_ENABLED: 'true',
       LOG_LEVEL: 'INFO',
@@ -171,7 +172,7 @@ async function readToken(): Promise<string> {
   const response = await fetch(`${GATEWAY}/api/v1/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email: 'admin@orbit.local', password: 'OrbitAdmin!2024' }),
+    body: JSON.stringify({ email: DEV_ADMIN_EMAIL, password: DEV_ADMIN_PASSWORD }),
   });
   const body = (await response.json()) as { data?: { accessToken?: string } };
   const token = body.data?.accessToken;

@@ -84,7 +84,53 @@ export function loadConfig<TSchema extends z.ZodType>(schema: TSchema, source: N
     const issues = parsed.error.issues.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`);
     throw new ConfigurationError(issues);
   }
-  return parsed.data as z.infer<TSchema>;
+  const config = parsed.data as z.infer<TSchema>;
+  assertProductionSecrets(config as unknown as Record<string, unknown>, source);
+  return config;
+}
+
+/**
+ * Secret values that ship in this repository for local development.
+ *
+ * They are intentionally obvious so a reviewer can recognise them, but nothing
+ * stopped a service from starting in production with them — the schema only
+ * enforced `min(16)`. A deployed instance would then sign tokens every attacker
+ * could forge from the public source.
+ */
+const DEVELOPMENT_SECRET_MARKERS = ['change-me', 'dev-only', 'ci-only', 'orbit_local_password', 'example-secret'];
+
+/**
+ * Refuses to start in production with a committed development secret.
+ *
+ * Deliberately fails at boot rather than at first use: a service that starts
+ * "successfully" and only fails on the first authentication is far more dangerous
+ * than one that refuses to start.
+ */
+export function assertProductionSecrets(config: Record<string, unknown>, source: NodeJS.ProcessEnv = process.env): void {
+  const rawEnvironment = config['NODE_ENV'];
+  const environment =
+    typeof rawEnvironment === 'string' ? rawEnvironment : (source['NODE_ENV'] ?? 'development');
+  if (environment !== 'production') return;
+
+  // POSTGRES_PASSWORD is intentionally excluded: it legitimately appears inside
+  // resolved connection strings, and a database password is scoped to one server
+  // rather than forging identities across the platform.
+  const secretKeys = ['JWT_SECRET', 'SERVICE_AUTH_SECRET'];
+  const offenders: string[] = [];
+  for (const key of secretKeys) {
+    const value = config[key];
+    if (typeof value !== 'string' || value.length === 0) continue;
+    const lowered = value.toLowerCase();
+    if (DEVELOPMENT_SECRET_MARKERS.some((marker) => lowered.includes(marker))) {
+      offenders.push(key);
+    }
+  }
+
+  if (offenders.length > 0) {
+    throw new ConfigurationError(
+      offenders.map((key) => `${key}: refuses the committed development value in production; supply a real secret via the environment`),
+    );
+  }
 }
 
 /** Builds a PostgreSQL connection string from parts when no full URL is given. */

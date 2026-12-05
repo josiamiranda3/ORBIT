@@ -12,6 +12,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
+import { DEV_JWT_SECRET, DEV_SERVICE_AUTH_SECRET } from './dev-credentials.js';
 
 interface ServiceSpec {
   name: string;
@@ -37,10 +38,10 @@ const nodeEnv = {
   ORBIT_DATABASE_URL: 'postgresql://orbit:orbit_local_password@localhost:55432/orbit',
   REDIS_URL: 'redis://localhost:56379/0',
   RABBITMQ_URL: 'amqp://orbit:orbit_local_password@localhost:55672/',
-  JWT_SECRET: 'change-me-dev-only-jwt-secret-0000000000000000000000000000',
+  JWT_SECRET: DEV_JWT_SECRET,
   JWT_ISSUER: 'orbit',
   JWT_AUDIENCE: 'orbit-api',
-  SERVICE_AUTH_SECRET: 'change-me-dev-only-service-secret-00000000000000000000000',
+  SERVICE_AUTH_SECRET: DEV_SERVICE_AUTH_SECRET,
   SERVICE_AUTH_MAX_SKEW_SECONDS: '60',
   REGISTRY_URL: 'http://localhost:18081',
   GATEWAY_URL: 'http://localhost:18080',
