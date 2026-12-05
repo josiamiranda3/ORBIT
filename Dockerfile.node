@@ -1,0 +1,70 @@
+# ---------------------------------------------------------------------------
+# ORBIT — Node service image (gateway / registry / orchestrator)
+#
+# Multi-stage: dependencies and compilation happen in `build`, the runtime image
+# contains only production dependencies and compiled JavaScript.
+#
+# Build:  docker build -f Dockerfile.node --build-arg SERVICE_PATH=packages/api-gateway .
+# ---------------------------------------------------------------------------
+ARG NODE_VERSION=22-alpine
+
+# --- deps: full dependency tree, cached on the manifests -------------------
+FROM node:${NODE_VERSION} AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY packages/core/package.json packages/core/
+COPY packages/service-registry/package.json packages/service-registry/
+COPY packages/api-gateway/package.json packages/api-gateway/
+COPY packages/orchestrator/package.json packages/orchestrator/
+RUN npm ci --ignore-scripts
+
+# --- build: compile TypeScript ---------------------------------------------
+FROM node:${NODE_VERSION} AS build
+WORKDIR /app
+ARG SERVICE_PATH=packages/api-gateway
+COPY --from=deps /app/node_modules ./node_modules
+COPY package.json tsconfig.base.json ./
+COPY packages ./packages
+RUN npx tsc -b packages/core packages/service-registry packages/api-gateway packages/orchestrator \
+    && echo "built ${SERVICE_PATH}"
+
+# --- prod-deps: production dependency tree only ----------------------------
+FROM node:${NODE_VERSION} AS prod-deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY packages/core/package.json packages/core/
+COPY packages/service-registry/package.json packages/service-registry/
+COPY packages/api-gateway/package.json packages/api-gateway/
+COPY packages/orchestrator/package.json packages/orchestrator/
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+
+# --- runtime ---------------------------------------------------------------
+FROM node:${NODE_VERSION} AS runtime
+ARG SERVICE_PATH=packages/api-gateway
+
+# `tini` forwards signals so SIGTERM reaches Node and triggers graceful shutdown.
+RUN apk add --no-cache tini
+
+WORKDIR /app
+ENV NODE_ENV=production \
+    NODE_OPTIONS=--enable-source-maps
+
+# A dedicated unprivileged user: the process never needs root after binding.
+RUN addgroup -g 10001 orbit && adduser -D -u 10001 -G orbit orbit
+
+COPY --from=prod-deps --chown=orbit:orbit /app/node_modules ./node_modules
+COPY --from=build --chown=orbit:orbit /app/packages ./packages
+
+# Only the chosen service's migrations and dist are needed at runtime, but the
+# workspace links in node_modules reference all packages, so all are shipped.
+RUN rm -f packages/*/tsconfig.tsbuildinfo || true
+
+USER orbit
+EXPOSE 8080
+STOPSIGNAL SIGTERM
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
+    CMD node -e "fetch('http://127.0.0.1:'+(process.env.GATEWAY_PORT||process.env.REGISTRY_PORT||process.env.ORCHESTRATOR_PORT||8080)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["sh", "-c", "node packages/api-gateway/dist/server.js"]

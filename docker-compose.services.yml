@@ -1,0 +1,229 @@
+# ---------------------------------------------------------------------------
+# ORBIT — full stack in containers.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.services.yml up --build
+#
+# Every service waits for its dependencies to be healthy, then retries on its own
+# if a dependency is still starting (the application-level retries are what make
+# the ordering safe, not the dependency declarations).
+# ---------------------------------------------------------------------------
+name: orbit
+
+x-node-env: &node-env
+  NODE_ENV: production
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: 5432
+  POSTGRES_USER: ${POSTGRES_USER:-orbit}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-orbit_local_password}
+  POSTGRES_DB: ${POSTGRES_DB:-orbit}
+  ORBIT_DATABASE_URL: postgresql://${POSTGRES_USER:-orbit}:${POSTGRES_PASSWORD:-orbit_local_password}@postgres:5432/${POSTGRES_DB:-orbit}
+  REDIS_URL: redis://redis:6379/0
+  RABBITMQ_URL: amqp://${RABBITMQ_USER:-orbit}:${RABBITMQ_PASSWORD:-orbit_local_password}@rabbitmq:5672/
+  JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+  JWT_ISSUER: ${JWT_ISSUER:-orbit}
+  JWT_AUDIENCE: ${JWT_AUDIENCE:-orbit-api}
+  SERVICE_AUTH_SECRET: ${SERVICE_AUTH_SECRET:?SERVICE_AUTH_SECRET must be set}
+  SERVICE_AUTH_MAX_SKEW_SECONDS: ${SERVICE_AUTH_MAX_SKEW_SECONDS:-60}
+  CORS_ORIGINS: ${CORS_ORIGINS:-*}
+  OTEL_ENABLED: ${OTEL_ENABLED:-false}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger:4318}
+  SHUTDOWN_GRACE_MS: ${SHUTDOWN_GRACE_MS:-15000}
+
+x-python-env: &python-env
+  ENVIRONMENT: production
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  RABBITMQ_URL: amqp://${RABBITMQ_USER:-orbit}:${RABBITMQ_PASSWORD:-orbit_local_password}@rabbitmq:5672/
+  JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+  JWT_ISSUER: ${JWT_ISSUER:-orbit}
+  JWT_AUDIENCE: ${JWT_AUDIENCE:-orbit-api}
+  SERVICE_AUTH_SECRET: ${SERVICE_AUTH_SECRET:?SERVICE_AUTH_SECRET must be set}
+  SERVICE_AUTH_MAX_SKEW_SECONDS: ${SERVICE_AUTH_MAX_SKEW_SECONDS:-60}
+  REGISTRY_URL: http://service-registry:8081
+  REGISTRY_ENABLED: "true"
+  REGISTRY_HEARTBEAT_SECONDS: "10"
+  REGISTRY_TTL_SECONDS: "45"
+  OTEL_ENABLED: ${OTEL_ENABLED:-false}
+  OTEL_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://jaeger:4318}
+  SHUTDOWN_GRACE_SECONDS: "15"
+
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  networks: [orbit-net]
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  stop_grace_period: 25s
+
+services:
+  service-registry:
+    <<: *service-defaults
+    build:
+      context: .
+      dockerfile: Dockerfile.node
+      args:
+        SERVICE_PATH: packages/service-registry
+    command: ["node", "packages/service-registry/dist/server.js"]
+    environment:
+      <<: *node-env
+      SERVICE_NAME: service-registry
+      REGISTRY_PORT: "8081"
+      INSTANCE_ID: registry-1
+      MIGRATIONS_DIR: /app/packages/service-registry/migrations
+      REGISTRY_HEALTH_INTERVAL_MS: "10000"
+    ports:
+      - "${REGISTRY_PORT:-18081}:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 384M
+
+  orchestrator:
+    <<: *service-defaults
+    build:
+      context: .
+      dockerfile: Dockerfile.node
+      args:
+        SERVICE_PATH: packages/orchestrator
+    command: ["node", "packages/orchestrator/dist/server.js"]
+    environment:
+      <<: *node-env
+      SERVICE_NAME: orchestrator
+      ORCHESTRATOR_PORT: "8082"
+      ORCHESTRATOR_INSTANCE_ID: orchestrator-1
+      REGISTRY_URL: http://service-registry:8081
+      MIGRATIONS_DIR: /app/packages/orchestrator/migrations
+      ORCHESTRATOR_RECOVERY_INTERVAL_MS: "15000"
+      ORCHESTRATOR_MAX_CONCURRENCY: "8"
+    ports:
+      - "${ORCHESTRATOR_PORT:-18082}:8082"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  api-gateway:
+    <<: *service-defaults
+    build:
+      context: .
+      dockerfile: Dockerfile.node
+      args:
+        SERVICE_PATH: packages/api-gateway
+    command: ["node", "packages/api-gateway/dist/server.js"]
+    environment:
+      <<: *node-env
+      SERVICE_NAME: api-gateway
+      GATEWAY_PORT: "8080"
+      INSTANCE_ID: gateway-1
+      REGISTRY_URL: http://service-registry:8081
+      MIGRATIONS_DIR: /app/packages/api-gateway/migrations
+      RATE_LIMIT_GLOBAL_RPS: ${RATE_LIMIT_GLOBAL_RPS:-2000}
+      RATE_LIMIT_CLIENT_RPS: ${RATE_LIMIT_CLIENT_RPS:-200}
+      RATE_LIMIT_BURST: ${RATE_LIMIT_BURST:-400}
+    ports:
+      - "${API_GATEWAY_PORT:-18080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      service-registry:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  payment-service:
+    <<: *service-defaults
+    build:
+      context: .
+      dockerfile: Dockerfile.python
+      args:
+        SERVICE_NAME: payment-service
+    environment:
+      <<: *python-env
+      SERVICE_NAME: payment-service
+      PORT: "8091"
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-orbit}:${POSTGRES_PASSWORD:-orbit_local_password}@postgres:5432/orbit_payment
+    ports:
+      - "${PAYMENT_SERVICE_PORT:-18091}:8091"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 384M
+
+  inventory-service:
+    <<: *service-defaults
+    build:
+      context: .
+      dockerfile: Dockerfile.python
+      args:
+        SERVICE_NAME: inventory-service
+    environment:
+      <<: *python-env
+      SERVICE_NAME: inventory-service
+      PORT: "8092"
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-orbit}:${POSTGRES_PASSWORD:-orbit_local_password}@postgres:5432/orbit_inventory
+    ports:
+      - "${INVENTORY_SERVICE_PORT:-18092}:8092"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 384M
+
+  notification-service:
+    <<: *service-defaults
+    build:
+      context: .
+      dockerfile: Dockerfile.python
+      args:
+        SERVICE_NAME: notification-service
+    environment:
+      <<: *python-env
+      SERVICE_NAME: notification-service
+      PORT: "8093"
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-orbit}:${POSTGRES_PASSWORD:-orbit_local_password}@postgres:5432/orbit_notification
+    ports:
+      - "${NOTIFICATION_SERVICE_PORT:-18093}:8093"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 384M
+
+networks:
+  orbit-net:
+    external: true
+    name: orbit-net

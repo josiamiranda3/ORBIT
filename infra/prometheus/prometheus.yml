@@ -1,0 +1,46 @@
+global:
+  scrape_interval: 10s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: orbit-local
+
+rule_files: []
+
+scrape_configs:
+  - job_name: orbit-api-gateway
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8080"]
+        labels:
+          service: api-gateway
+          component: gateway
+
+  - job_name: orbit-service-registry
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8081"]
+        labels:
+          service: service-registry
+          component: registry
+
+  - job_name: orbit-orchestrator
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8082"]
+        labels:
+          service: orchestrator
+          component: orchestrator
+
+  - job_name: orbit-microservices
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - "host.docker.internal:8091"
+          - "host.docker.internal:8092"
+          - "host.docker.internal:8093"
+        labels:
+          component: microservice
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

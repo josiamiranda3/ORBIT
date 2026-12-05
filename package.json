@@ -1,0 +1,51 @@
+{
+  "name": "orbit",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ORBIT — Distributed Systems Orchestrator. Backend-only microservices platform with API Gateway, service registry/discovery, workflow orchestration and saga coordination.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format:check": "prettier --check \"packages/**/*.ts\"",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:unit": "vitest run --coverage",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test:e2e": "tsx tests/e2e/run-e2e.ts",
+    "test:load": "tsx tests/load/load-test.ts",
+    "dev:gateway": "npm run dev -w @orbit/api-gateway",
+    "dev:orchestrator": "npm run dev -w @orbit/orchestrator",
+    "dev:registry": "npm run dev -w @orbit/service-registry",
+    "demo:seed": "tsx scripts/seed-demo.ts",
+    "demo:scenarios": "tsx scripts/demo-scenarios.ts",
+    "demo:saga": "tsx scripts/demo-saga.ts",
+    "coveralls": "echo no-op"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@types/amqplib": "0.10.8",
+    "@types/express": "5.0.6",
+    "@types/jsonwebtoken": "9.0.10",
+    "@types/node": "22.18.1",
+    "@types/pg": "8.15.5",
+    "@types/supertest": "6.0.3",
+    "@vitest/coverage-v8": "3.2.7",
+    "eslint": "9.39.5",
+    "prettier": "3.6.2",
+    "supertest": "7.1.4",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.46.2",
+    "vitest": "3.2.7"
+  }
+}

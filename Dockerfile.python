@@ -1,0 +1,75 @@
+# ---------------------------------------------------------------------------
+# ORBIT — Python microservice image (payment / inventory / notification)
+#
+# Multi-stage: wheels are built in `builder` (compilers present), the runtime
+# stage has no build toolchain.
+#
+# Build:  docker build -f Dockerfile.python --build-arg SERVICE_NAME=payment-service .
+# ---------------------------------------------------------------------------
+ARG PYTHON_VERSION=3.12-slim
+
+# --- builder ---------------------------------------------------------------
+FROM python:${PYTHON_VERSION} AS builder
+WORKDIR /build
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements-dev.txt ./
+# The runtime image only needs the service dependencies, not the test toolchain.
+RUN pip wheel --no-cache-dir --wheel-dir /wheels \
+    fastapi==0.115.14 \
+    "uvicorn[standard]==0.34.3" \
+    pydantic==2.11.10 \
+    pydantic-settings==2.10.1 \
+    "sqlalchemy[asyncio]==2.0.43" \
+    asyncpg==0.30.0 \
+    aio-pika==9.5.7 \
+    httpx==0.28.1 \
+    PyJWT==2.10.1 \
+    prometheus-client==0.22.1 \
+    opentelemetry-sdk==1.36.0 \
+    opentelemetry-api==1.36.0 \
+    opentelemetry-exporter-otlp-proto-http==1.36.0 \
+    opentelemetry-instrumentation-fastapi==0.57b0 \
+    opentelemetry-instrumentation-httpx==0.57b0
+
+# --- runtime ---------------------------------------------------------------
+FROM python:${PYTHON_VERSION} AS runtime
+ARG SERVICE_NAME=payment-service
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Unprivileged user.
+RUN groupadd --gid 10001 orbit \
+    && useradd --uid 10001 --gid orbit --create-home --shell /usr/sbin/nologin orbit
+
+WORKDIR /app
+
+COPY --from=builder /wheels /wheels
+RUN pip install --no-cache-dir --no-index --find-links=/wheels /wheels/*.whl \
+    && rm -rf /wheels
+
+# Shared runtime + the selected service.
+COPY --chown=orbit:orbit services/shared ./services/shared
+COPY --chown=orbit:orbit services/${SERVICE_NAME} ./services/${SERVICE_NAME}
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/app/services/shared:/app/services/${SERVICE_NAME}
+
+USER orbit
+EXPOSE 8090
+STOPSIGNAL SIGTERM
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=25s --retries=3 \
+    CMD curl -fsS "http://127.0.0.1:${PORT:-8090}/health" || exit 1
+
+WORKDIR /app/services/${SERVICE_NAME}
+
+# Exec form so SIGTERM goes directly to uvicorn and triggers the lifespan
+# shutdown hooks (broker close, pool dispose, deregistration).
+CMD ["sh", "-c", "exec python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8090} --log-config /dev/null"]

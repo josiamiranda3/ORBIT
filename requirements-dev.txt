@@ -1,0 +1,28 @@
+# ---------------------------------------------------------------------------
+# ORBIT — development dependencies (Python 3.12+)
+# Pinned to the versions installed and verified in this repository.
+# Install with:  .venv\Scripts\python -m pip install -r requirements-dev.txt
+# ---------------------------------------------------------------------------
+fastapi==0.115.14
+uvicorn[standard]==0.34.3
+pydantic==2.11.10
+pydantic-settings==2.10.1
+sqlalchemy[asyncio]==2.0.43
+asyncpg==0.30.0
+aio-pika==9.5.7
+httpx==0.28.1
+PyJWT==2.10.1
+prometheus-client==0.22.1
+opentelemetry-sdk==1.36.0
+opentelemetry-api==1.36.0
+opentelemetry-exporter-otlp-proto-http==1.36.0
+opentelemetry-instrumentation-fastapi==0.57b0
+opentelemetry-instrumentation-httpx==0.57b0
+
+# --- test / quality -------------------------------------------------------
+pytest==8.4.2
+pytest-asyncio==1.1.0
+pytest-cov==6.2.1
+respx==0.22.0
+ruff==0.12.11
+mypy==1.17.1

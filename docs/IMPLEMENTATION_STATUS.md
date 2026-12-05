@@ -1,0 +1,188 @@
+# ORBIT — Implementation Status
+
+Last updated after the final verification run. This document is the honest ledger:
+what is implemented and verified, what is implemented but not fully verified, and
+what is not implemented.
+
+## Phase completion
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 0 | Repository inspection, environment discovery | ✅ Complete |
+| 1 | Architecture, contracts, event catalogue, schema, ADRs | ✅ Complete |
+| 2 | Infrastructure: Docker Compose, PostgreSQL, Redis, RabbitMQ, Prometheus, Grafana | ✅ Complete |
+| 3 | Service registry: registration, heartbeat, health probing, discovery | ✅ Complete |
+| 4 | API gateway: routing, LB, rate limiting, auth, idempotency, breaker | ✅ Complete |
+| 5 | Orchestration engine: definitions, DAG, execution, state machine, persistence | ✅ Complete |
+| 6 | Microservices: payment, inventory, notification (independent processes and databases) | ✅ Complete |
+| 7 | Messaging: exchanges, queues, DLQ, confirms, outbox, deduplication | ✅ Complete |
+| 8 | Saga and resilience: compensation, recovery, breaker, retry, timeouts, locks | ✅ Complete |
+| 9 | Security: JWT, API keys, service HMAC, RBAC, rate limits, audit, redaction | ✅ Complete |
+| 10 | Observability: structured logs, OpenTelemetry, Prometheus, Grafana provisioning | ✅ Complete |
+| 11 | Testing: unit, integration, E2E, resilience, security, load | ✅ Complete |
+| 12 | CI/CD, Dockerfiles, documentation, diagrams, demo scripts | ✅ Complete |
+| 13 | Final audit and report | ✅ Complete |
+
+## Component status
+
+Legend: **IV** = implemented and verified · **INV** = implemented, not fully
+verified · **PI** = partially implemented · **NI** = not implemented
+
+| Component | Status | Evidence / limitation |
+| --- | --- | --- |
+| API Gateway — routing & path rewriting | IV | `routing.test.ts`, `data-plane.test.ts`, scenario A |
+| API Gateway — load balancing (3 strategies) | IV | Unit tests assert distribution; scenario D |
+| API Gateway — rate limiting (global/client/route) | IV | Unit + integration; observed 5 793 correct `429`s under load |
+| API Gateway — JWT auth | IV | 8 auth tests; token version revocation |
+| API Gateway — API keys | IV | Generation, verification, revocation, expiry |
+| API Gateway — service HMAC auth | IV | Signature, tamper, skew, replay tests |
+| API Gateway — RBAC | IV | Permission matrix tests; 403 paths |
+| API Gateway — idempotency | IV | Claim/replay/reuse-conflict/in-progress tests + integration |
+| API Gateway — circuit breaking | IV | Unit lifecycle + `demo-resilience.ts` (real process stop) |
+| API Gateway — retries | IV | Idempotent-only rules asserted |
+| Service Registry — registration | IV | Unit, integration, and live services self-register |
+| Service Registry — heartbeat / TTL expiry | IV | Integration expiry test; live heartbeats |
+| Service Registry — health probing | IV | Real HTTP probe tests, sweep ejection, transition rules |
+| Service Registry — discovery + Redis cache | IV | Cache invalidation, stale filtering, outage fallback |
+| Orchestration — definition validation & cycles | IV | 28 domain tests |
+| Orchestration — sequential/parallel execution | IV | Engine tests including parallelism measurement |
+| Orchestration — conditions & `expect` contract | IV | Engine tests; scenario B depends on it |
+| Orchestration — state machine | IV | 100 % branch coverage of the transition table |
+| Orchestration — persistence & CAS | IV | Integration CAS race test |
+| Orchestration — cancellation | IV | Unit + route tests |
+| Orchestration — recovery after crash | INV | Recovery logic unit tested; stale-detection integration tested; **a real mid-workflow process kill was not performed end to end** |
+| Saga — compensation | IV | Engine tests + scenario B (verified in the inventory DB) |
+| Saga — compensation failure state | IV | Engine test forces a 500 compensation |
+| Saga — operator retry | IV | Route test + engine test |
+| Saga — recovery of interrupted sagas | INV | Same limitation as workflow recovery |
+| Messaging — publisher confirms | IV | Integration: publish acknowledged by broker |
+| Messaging — manual ack after handler | IV | Integration: depth is 0 (unacked) until the handler resolves |
+| Messaging — retry → DLQ | IV | Integration: 3 attempts then DLQ depth > 0 |
+| Messaging — transactional outbox | IV | Integration: dedupe on `event_id`, lease-based claim exclusivity |
+| Messaging — consumer deduplication | IV | Integration + scenario E |
+| Messaging — durable late-consumer recovery | IV | Integration test |
+| Payment service | IV | 7 unit tests, live scenario A/B |
+| Inventory service — reservation & locking | IV | Unit + scenario A; row locks in SKU order |
+| Inventory service — release compensation | IV | Scenario B verifies `RELEASED` in the database |
+| Notification service — dedupe | IV | Scenario E: exactly one row |
+| Distributed locking (fencing) | IV | Unit (contention, expiry, forged release) + Redis integration |
+| Observability — structured logs | IV | JSON shape + redaction tests (both runtimes) |
+| Observability — metrics | IV | All 12 required families asserted present |
+| Observability — tracing | INV | W3C propagation implemented and unit tested; **no collector was run, so no trace was exported end to end** |
+| Observability — Grafana dashboard | INV | Provisioning files exist and are valid JSON; **not opened in a browser during verification** |
+| Security — secrets not committed | IV | CI check; `.env` ignored |
+| Docker images | INV | Compose config validated; **images were not built during this run** (see note) |
+| CI pipeline | INV | Workflow written; **not executed on GitHub** (no remote) |
+| Performance benchmarks | PI | Measured, but the host was memory-constrained; see `docs/PERFORMANCE.md` |
+
+### Notes on the INV classifications
+
+* **Docker images**: the host had under 1 GiB of free RAM and an active Docker
+  Desktop; building two images would have evicted the running stack. The
+  Compose configuration is validated (`docker compose config`), the Dockerfiles
+  are complete and follow a standard multi-stage pattern, and the CI job builds
+  them. They were not built locally.
+* **Tracing**: `OTEL_ENABLED` was left `false` throughout because no collector
+  was running. Enabling it without a backend would only produce export errors.
+* **Recovery**: the logic is unit tested with injected stale rows, and the
+  database query is integration tested. A full end-to-end "kill the orchestrator
+  mid-execution and watch another instance resume" was not performed because it
+  requires orchestrating process kills around a workflow step.
+
+## Test totals
+
+| Suite | Count | Status |
+| --- | --- | --- |
+| Vitest unit | 301 | ✅ passing |
+| Vitest integration | 37 | ✅ passing (real PG/Redis/RabbitMQ) |
+| Pytest | 46 | ✅ passing |
+| **Total automated** | **390** | |
+| Coverage (unit + integration) | 85.26 % lines | ✅ above the 85 % target |
+
+## Demonstration results
+
+| Scenario | Result |
+| --- | --- |
+| A — healthy execution | ✅ 9/9 assertions |
+| B — payment failure + compensation | ✅ 8/8 assertions |
+| C — circuit breaker | ✅ 2/2 in the scenario suite + 6/6 in the resilience demo |
+| D — distributed discovery | ✅ 4/4 assertions |
+| E — message reliability | ✅ 5/5 assertions |
+| Resilience lifecycle | ✅ 6/6 assertions (CLOSED→OPEN→blocked→HALF_OPEN→CLOSED) |
+
+Evidence: `artifacts/reports/`.
+
+## Quality gates
+
+| Gate | Command | Result |
+| --- | --- | --- |
+| ESLint | `npx eslint .` | ✅ 0 problems |
+| TypeScript | `npx tsc -p tsconfig.json --noEmit` | ✅ 0 errors |
+| TypeScript build | `npx tsc -b packages/*` | ✅ |
+| Ruff lint | `ruff check services tests` | ✅ all passed |
+| Ruff format | `ruff format --check services tests` | ✅ 24 files formatted |
+| Mypy | `mypy services/shared/orbit_shared services/*/app` | ✅ 0 errors (run per package; three packages are named `app`) |
+| Pytest | `pytest tests/python` | ✅ 46 passed |
+| Vitest | `npx vitest run` | ✅ 301 passed |
+| Vitest integration | `npx vitest run --config vitest.integration.config.ts` | ✅ 37 passed |
+| Compose config | `docker compose config` | ✅ valid |
+
+## Bugs found and fixed during implementation
+
+Recorded because they show what the verification actually caught:
+
+1. **Outbox double-publish.** Concurrent dispatchers could both claim a row.
+   Fixed with a `DISPATCHING` state and a lease.
+2. **Unbounded timeout.** `withTimeout` relied on the operation honouring the
+   abort signal. Fixed by racing against a deadline.
+3. **Credential leak in redaction.** `authorization: Bearer x` left `x` visible.
+   Fixed by consuming the scheme and value.
+4. **Gateway data plane never matched.** Matched on the router-relative path
+   instead of the full path; every data-plane request 404'd.
+5. **Compensation reported success on 4xx.** A rejected compensation was
+   recorded as successful, leaving the business effect in place.
+6. **Service-auth signature broken by re-serialisation.** The verifier hashed a
+   re-serialised body; now hashes the raw bytes.
+7. **Concurrent migrations crashed.** Added a PostgreSQL advisory lock.
+8. **Queue declaration conflict.** Node pre-declared queues without the DLX
+   argument declared by the consuming Python services.
+9. **scrypt memory limit.** Node's default `maxmem` is below the working set of
+   N=2¹⁵, so password hashing threw.
+10. **Saga transition gap.** `STARTED → COMPENSATING` was not in the table, so a
+    failure on the first step crashed the engine.
+
+## Known limitations (complete list)
+
+| # | Limitation | Impact | Mitigation / path |
+| --- | --- | --- | --- |
+| 1 | Single-node Redis | Lock and rate-limit availability depends on one instance | Documented; Redis Cluster requires slot-aware Lua |
+| 2 | Service-auth nonce cache is per process | Replay protection is per instance, not global | Move nonces to Redis for multi-instance services |
+| 3 | Workflow execution is in-process | A crash needs the recovery loop (≥60 s by default) | Recovery is implemented and tested in isolation |
+| 4 | Recovery is at-least-once | A step can be re-executed after a crash | Deterministic idempotency keys make it safe |
+| 5 | AMQP trace propagation is a link, not a parent | Traces show the hop as related spans | Transport limitation |
+| 6 | Benchmarks are on a memory-starved laptop | Numbers understate capacity | Documented with the environment |
+| 7 | No 1 000-concurrent benchmark | Host could not sustain it | 500-concurrent result recorded |
+| 8 | Docker images not built locally | Build correctness unverified locally | CI job covers it; Compose config validated |
+| 9 | Grafana dashboard not visually verified | Layout unknown | Provisioning files are valid JSON |
+| 10 | No Kubernetes manifests | Deployment is Compose-based | Out of scope by design |
+| 11 | Audit retention is manual | `audit_logs` grows unbounded | Retention policy documented |
+| 12 | No account lockout on login | Brute force mitigated only by rate limiting | Documented |
+| 13 | JWT is HS256 with a shared secret | Secret compromise forges any identity | RS256 + key rotation documented as the upgrade |
+| 14 | No mTLS between services | Internal trust is network + HMAC | Documented |
+| 15 | Notification cannot truly be unsent | "Retract" only marks the ledger | Correct modelling of a one-way effect |
+
+## Repository statistics
+
+| Metric | Count |
+| --- | --- |
+| Node source files | 22 |
+| Python source files | 14 |
+| SQL migration files | 7 |
+| Documentation files | 27 |
+| ADRs | 8 |
+| Diagram sets | 12 diagrams |
+| HTTP endpoints | 68 (37 Node + 22 Python + 9 system) |
+| Domain entities (tables) | 19 across 4 databases |
+| Event types | 17 |
+| Test files | 17 |
+| Lines of test code | ~6 400 |

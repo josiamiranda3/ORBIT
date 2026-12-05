@@ -1,0 +1,65 @@
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+exclude = [".venv", "__pycache__", "artifacts", "node_modules"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "C4", "UP", "RUF", "ASYNC", "S", "SIM"]
+ignore = [
+  # Service modules intentionally import their siblings by package path.
+  "E402",
+  # `assert` is avoided in production code but used freely in tests.
+  "S101",
+  # 0.0.0.0 is the correct bind address inside a container.
+  "S104",
+  # Demonstration defaults are obviously fake and documented as such.
+  "S105",
+  # FastAPI's Depends() in a default argument is the documented pattern.
+  "B008",
+  # Best-effort cleanup blocks swallow errors after logging them.
+  "S110", "SIM105",
+  # Subprocess is never used in the services.
+  "S603", "S607",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S104", "S105", "S106", "SIM117", "E501", "B017", "F841", "C416"]
+"services/*/migrations/**" = ["E501"]
+# The migration/DDL helpers need long SQL literals.
+"services/shared/orbit_shared/db.py" = ["E501"]
+"services/shared/orbit_shared/events.py" = ["E501"]
+"services/shared/orbit_shared/messaging.py" = ["E501"]
+"services/shared/orbit_shared/app.py" = ["E501"]
+"services/shared/orbit_shared/logging.py" = ["E501"]
+# SQL statements are kept on one line so they are greppable.
+"services/*/app/api.py" = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["orbit_shared", "app"]
+
+[tool.mypy]
+python_version = "3.12"
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+disallow_untyped_defs = false
+ignore_missing_imports = true
+check_untyped_defs = true
+no_implicit_optional = true
+show_error_codes = true
+exclude = ["tests/", "artifacts/"]
+
+[[tool.mypy.overrides]]
+module = ["aio_pika.*", "aiormq.*", "asyncpg.*", "jwt.*", "prometheus_client.*", "opentelemetry.*"]
+ignore_missing_imports = true
+
+[tool.coverage.run]
+source = ["services/shared/orbit_shared", "services/payment-service/app", "services/inventory-service/app", "services/notification-service/app"]
+omit = ["*/tests/*", "*/migrations/*"]
+
+[tool.coverage.report]
+exclude_lines = [
+  "pragma: no cover",
+  "if TYPE_CHECKING:",
+  "raise NotImplementedError",
+]

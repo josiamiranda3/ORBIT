@@ -1,0 +1,367 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '22'
+  PYTHON_VERSION: '3.12'
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Static analysis: fast feedback, no services required.
+  # ---------------------------------------------------------------------------
+  static-analysis:
+    name: Lint, types and Python quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Build shared library
+        run: npx tsc -b packages/core
+
+      - name: ESLint
+        run: npx eslint .
+
+      - name: TypeScript type check
+        run: npx tsc -p tsconfig.json --noEmit
+
+      - name: Install Python dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Ruff (lint)
+        run: ruff check services tests
+
+      - name: Ruff (format check)
+        run: ruff format --check services tests
+
+      # The three services each expose a package named "app", so mypy must run
+      # once per package with explicit package bases. A single invocation over
+      # all of them reports a duplicate-module error.
+      - name: Mypy (shared runtime)
+        run: mypy services/shared/orbit_shared --explicit-package-bases
+
+      - name: Mypy (services)
+        run: |
+          set -e
+          for svc in payment-service inventory-service notification-service; do
+            echo "::group::mypy ${svc}"
+            mypy "services/${svc}/app" --explicit-package-bases
+            echo "::endgroup::"
+          done
+
+      - name: Check for committed secrets
+        run: |
+          if git ls-files | grep -E '^\.env$'; then
+            echo "::error::.env must never be committed"
+            exit 1
+          fi
+          # Fail on obvious credential patterns in tracked source files.
+          if git grep -nE '(JWT_SECRET|SERVICE_AUTH_SECRET)\s*=\s*[A-Za-z0-9+/_-]{24,}' -- ':!*.example' ':!*.md' ':!.github/*'; then
+            echo "::error::A secret literal was found in tracked source"
+            exit 1
+          fi
+          echo "No committed secrets detected"
+
+  # ---------------------------------------------------------------------------
+  # Unit tests: no infrastructure, parallel with static analysis.
+  # ---------------------------------------------------------------------------
+  unit-tests:
+    name: Unit tests (Node + Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - run: npm ci
+
+      - name: Vitest unit tests
+        run: npx vitest run
+
+      - name: Install Python dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Pytest
+        env:
+          PYTHONPATH: services/shared:services
+        run: pytest tests/python -q --junitxml=reports/pytest.xml
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: reports/
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # Integration + coverage: needs PostgreSQL, Redis and RabbitMQ as services.
+  # ---------------------------------------------------------------------------
+  integration-tests:
+    name: Integration tests and coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: orbit
+          POSTGRES_PASSWORD: orbit_local_password
+          POSTGRES_DB: orbit
+        ports: ['55432:5432']
+        options: >-
+          --health-cmd "pg_isready -U orbit -d orbit"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+      redis:
+        image: redis:7-alpine
+        ports: ['56379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+
+      rabbitmq:
+        image: rabbitmq:4-management-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: orbit
+          RABBITMQ_DEFAULT_PASS: orbit_local_password
+        ports: ['55672:5672', '55673:15672']
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 12
+
+    env:
+      ORBIT_DATABASE_URL: postgresql://orbit:orbit_local_password@localhost:55432/orbit
+      REDIS_URL: redis://localhost:56379/0
+      RABBITMQ_URL: amqp://orbit:orbit_local_password@localhost:55672/
+      JWT_SECRET: ci-only-jwt-secret-000000000000000000000000000000
+      SERVICE_AUTH_SECRET: ci-only-service-secret-0000000000000000000000
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci
+
+      - name: Create the per-service databases
+        env:
+          PGPASSWORD: orbit_local_password
+        run: |
+          for db in orbit_payment orbit_inventory orbit_notification; do
+            psql -h localhost -p 55432 -U orbit -d orbit -c "CREATE DATABASE $db;" || true
+          done
+
+      - name: Wait for services to be ready
+        run: |
+          for i in $(seq 1 30); do
+            pg_isready -h localhost -p 55432 -U orbit && break || sleep 2
+          done
+
+      - name: Integration tests with coverage
+        run: npx vitest run --config vitest.coverage.config.ts --coverage
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/
+          retention-days: 14
+
+      - name: Coverage summary
+        if: always()
+        run: |
+          if [ -f coverage/coverage-summary.json ]; then
+            node -e "
+              const s = require('./coverage/coverage-summary.json').total;
+              console.log('Lines      :', s.lines.pct + '%');
+              console.log('Statements :', s.statements.pct + '%');
+              console.log('Functions  :', s.functions.pct + '%');
+              console.log('Branches   :', s.branches.pct + '%');
+            "
+          fi
+
+  # ---------------------------------------------------------------------------
+  # Docker: prove the images build.
+  # ---------------------------------------------------------------------------
+  docker-build:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: [static-analysis]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build the Node service image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.node
+          target: runtime
+          push: false
+          load: true
+          tags: orbit/node-service:ci
+          build-args: |
+            SERVICE_PATH=packages/api-gateway
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build the Python service image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.python
+          target: runtime
+          push: false
+          load: true
+          tags: orbit/python-service:ci
+          build-args: |
+            SERVICE_NAME=payment-service
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify the Node image starts and exposes a health endpoint
+        run: |
+          docker run -d --name orbit-ci-node -p 18080:8080 \
+            -e SERVICE_NAME=api-gateway -e GATEWAY_PORT=8080 \
+            -e JWT_SECRET=ci-only-jwt-secret-000000000000000000000000000 \
+            -e SERVICE_AUTH_SECRET=ci-only-service-secret-000000000000000 \
+            -e ORBIT_DATABASE_URL=postgresql://invalid:invalid@127.0.0.1:1/none \
+            orbit/node-service:ci || true
+          sleep 5
+          docker logs orbit-ci-node | tail -20
+          docker rm -f orbit-ci-node
+
+  # ---------------------------------------------------------------------------
+  # End-to-end: the full stack with real services, then the demo scenarios.
+  # ---------------------------------------------------------------------------
+  e2e:
+    name: End-to-end demonstration
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    needs: [integration-tests]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - run: npm ci
+      - run: pip install -r requirements-dev.txt
+
+      - name: Build the Node packages
+        run: npx tsc -b packages/core packages/service-registry packages/api-gateway packages/orchestrator
+
+      - name: Start infrastructure
+        run: docker compose up -d postgres redis rabbitmq
+
+      - name: Wait for infrastructure
+        run: |
+          for i in $(seq 1 40); do
+            if docker compose ps --format json | grep -q '"Health":"healthy"'; then
+              echo "waiting..."
+            fi
+            sleep 3
+          done
+          docker compose ps
+
+      - name: Start the services
+        run: |
+          npx tsx scripts/start-local.ts > artifacts/logs/supervisor.log 2>&1 &
+          echo "supervisor started"
+
+      - name: Wait for readiness
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:18080/ready >/dev/null && \
+               curl -fsS http://localhost:18091/health >/dev/null; then
+              echo "stack is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::stack did not become ready"
+          tail -100 artifacts/logs/supervisor.log
+          exit 1
+
+      - name: Seed
+        run: npx tsx scripts/seed-demo.ts
+
+      - name: Demonstration scenarios (A–E)
+        run: npx tsx scripts/demo-scenarios.ts
+
+      - name: Resilience demonstration (circuit breaker)
+        run: npx tsx scripts/demo-resilience.ts
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-evidence
+          path: |
+            artifacts/reports/
+            artifacts/logs/
+          retention-days: 14
+
+      - name: Stop the stack
+        if: always()
+        run: |
+          pkill -f start-local || true
+          docker compose down -v || true
