@@ -1,3 +1,4 @@
+
 /**
  * Local process supervisor for integration/demo runs.
  *
@@ -6,9 +7,13 @@
  * them down in reverse order. This is a development convenience — production
  * runs the same images through Docker Compose.
  *
- * Usage: npx tsx scripts/start-local.ts [--only gateway,registry]
+ * Usage:
+ *   npx tsx scripts/start-local.ts
+ *   npx tsx scripts/start-local.ts --only=gateway,registry
+ *   ORBIT_PYTHON=/custom/path/python npx tsx scripts/start-local.ts
  */
 import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
@@ -24,8 +29,16 @@ interface ServiceSpec {
 }
 
 const root = process.cwd();
-const onlyArg = process.argv.find((arg) => arg.startsWith('--only='));
-const only = onlyArg ? new Set(onlyArg.split('=')[1]?.split(',') ?? []) : undefined;
+
+// Support both --only=gateway,registry and --only gateway,registry.
+const onlyIndex = process.argv.findIndex((arg) => arg === '--only');
+const onlyEqualsArg = process.argv.find((arg) => arg.startsWith('--only='));
+const onlyValue =
+  onlyEqualsArg?.slice('--only='.length) ??
+  (onlyIndex >= 0 ? process.argv[onlyIndex + 1] : undefined);
+const only = onlyValue
+  ? new Set(onlyValue.split(',').map((name) => name.trim()).filter(Boolean))
+  : undefined;
 
 const nodeEnv = {
   NODE_ENV: 'development',
@@ -47,12 +60,11 @@ const nodeEnv = {
   GATEWAY_URL: 'http://localhost:18080',
   ORCHESTRATOR_URL: 'http://localhost:18082',
   CORS_ORIGINS: '*',
-  // Benchmark runs need headroom above the per-client default (200 rps); the
-  // limiter itself is exercised by the dedicated rate-limit tests.
   RATE_LIMIT_CLIENT_RPS: process.env['BENCH_RATE_LIMIT_RPS'] ?? '200',
   RATE_LIMIT_BURST: process.env['BENCH_RATE_LIMIT_BURST'] ?? '400',
   OTEL_ENABLED: process.env['OTEL_ENABLED'] ?? 'false',
-  OTEL_EXPORTER_OTLP_ENDPOINT: process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] ?? 'http://localhost:4318',
+  OTEL_EXPORTER_OTLP_ENDPOINT:
+    process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] ?? 'http://localhost:4318',
 };
 
 const pythonEnv = {
@@ -64,14 +76,44 @@ const pythonEnv = {
   LOG_LEVEL: 'INFO',
   ENVIRONMENT: 'development',
   OTEL_ENABLED: process.env['OTEL_ENABLED'] ?? 'false',
-  OTEL_ENDPOINT: process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] ?? 'http://localhost:4318',
+  OTEL_ENDPOINT:
+    process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] ?? 'http://localhost:4318',
   REGISTRY_URL: nodeEnv.REGISTRY_URL,
   REGISTRY_ENABLED: 'true',
   REGISTRY_HEARTBEAT_SECONDS: '10',
   REGISTRY_TTL_SECONDS: '45',
 };
 
-const python = path.join(root, '.venv', 'Scripts', 'python.exe');
+/**
+ * Resolve Python without assuming a Windows virtualenv layout.
+ *
+ * Priority:
+ * 1. ORBIT_PYTHON, when explicitly configured.
+ * 2. Repository virtualenv for the current operating system.
+ * 3. System Python fallback (python3 on Unix, py -3 on Windows).
+ */
+const windowsPython = path.join(root, '.venv', 'Scripts', 'python.exe');
+const unixPython = path.join(root, '.venv', 'bin', 'python');
+
+const configuredPython = process.env['ORBIT_PYTHON'];
+const virtualenvPython =
+  process.platform === 'win32' ? windowsPython : unixPython;
+
+let python: string;
+let pythonPrefixArgs: string[] = [];
+
+if (configuredPython) {
+  python = configuredPython;
+} else if (existsSync(virtualenvPython)) {
+  python = virtualenvPython;
+} else if (process.platform === 'win32') {
+  python = 'py';
+  pythonPrefixArgs = ['-3'];
+} else {
+  python = 'python3';
+}
+
+process.stdout.write(`[supervisor] Python executable: ${python}\n`);
 
 const services: ServiceSpec[] = [
   {
@@ -79,7 +121,12 @@ const services: ServiceSpec[] = [
     command: process.execPath,
     args: [path.join(root, 'packages/service-registry/dist/instrumentation.js')],
     cwd: root,
-    env: { ...nodeEnv, SERVICE_NAME: 'service-registry', REGISTRY_PORT: '18081', INSTANCE_ID: 'registry-local-1' },
+    env: {
+      ...nodeEnv,
+      SERVICE_NAME: 'service-registry',
+      REGISTRY_PORT: '18081',
+      INSTANCE_ID: 'registry-local-1',
+    },
     color: '\u001b[36m',
   },
   {
@@ -114,84 +161,205 @@ const services: ServiceSpec[] = [
   {
     name: 'payment',
     command: python,
-    args: ['-m', 'uvicorn', 'app.main:app', '--host', '0.0.0.0', '--port', '18091'],
+    args: [
+      ...pythonPrefixArgs,
+      '-m',
+      'uvicorn',
+      'app.main:app',
+      '--host',
+      '0.0.0.0',
+      '--port',
+      '18091',
+    ],
     cwd: path.join(root, 'services/payment-service'),
-    env: { ...pythonEnv, SERVICE_NAME: 'payment-service', PORT: '18091', DATABASE_URL: 'postgresql+asyncpg://orbit:orbit_local_password@localhost:55432/orbit_payment' },
+    env: {
+      ...pythonEnv,
+      SERVICE_NAME: 'payment-service',
+      PORT: '18091',
+      DATABASE_URL:
+        'postgresql+asyncpg://orbit:orbit_local_password@localhost:55432/orbit_payment',
+    },
     color: '\u001b[32m',
   },
   {
     name: 'inventory',
     command: python,
-    args: ['-m', 'uvicorn', 'app.main:app', '--host', '0.0.0.0', '--port', '18092'],
+    args: [
+      ...pythonPrefixArgs,
+      '-m',
+      'uvicorn',
+      'app.main:app',
+      '--host',
+      '0.0.0.0',
+      '--port',
+      '18092',
+    ],
     cwd: path.join(root, 'services/inventory-service'),
-    env: { ...pythonEnv, SERVICE_NAME: 'inventory-service', PORT: '18092', DATABASE_URL: 'postgresql+asyncpg://orbit:orbit_local_password@localhost:55432/orbit_inventory' },
+    env: {
+      ...pythonEnv,
+      SERVICE_NAME: 'inventory-service',
+      PORT: '18092',
+      DATABASE_URL:
+        'postgresql+asyncpg://orbit:orbit_local_password@localhost:55432/orbit_inventory',
+    },
     color: '\u001b[34m',
   },
   {
     name: 'notification',
     command: python,
-    args: ['-m', 'uvicorn', 'app.main:app', '--host', '0.0.0.0', '--port', '18093'],
+    args: [
+      ...pythonPrefixArgs,
+      '-m',
+      'uvicorn',
+      'app.main:app',
+      '--host',
+      '0.0.0.0',
+      '--port',
+      '18093',
+    ],
     cwd: path.join(root, 'services/notification-service'),
-    env: { ...pythonEnv, SERVICE_NAME: 'notification-service', PORT: '18093', DATABASE_URL: 'postgresql+asyncpg://orbit:orbit_local_password@localhost:55432/orbit_notification' },
+    env: {
+      ...pythonEnv,
+      SERVICE_NAME: 'notification-service',
+      PORT: '18093',
+      DATABASE_URL:
+        'postgresql+asyncpg://orbit:orbit_local_password@localhost:55432/orbit_notification',
+    },
     color: '\u001b[31m',
   },
 ];
 
 const logsDir = path.join(root, 'artifacts', 'logs');
 const children: ChildProcess[] = [];
+let shuttingDown = false;
 
 async function main(): Promise<void> {
   await mkdir(logsDir, { recursive: true });
-  const selected = services.filter((service) => !only || only.has(service.name));
+
+  const selected = services.filter(
+    (service) => !only || only.has(service.name),
+  );
+
+  if (selected.length === 0) {
+    throw new Error(
+      `No services selected. Available services: ${services.map((service) => service.name).join(', ')}`,
+    );
+  }
+
+  if (only) {
+    const unknown = [...only].filter(
+      (name) => !services.some((service) => service.name === name),
+    );
+
+    if (unknown.length > 0) {
+      throw new Error(`Unknown service(s): ${unknown.join(', ')}`);
+    }
+  }
 
   for (const spec of selected) {
-    const env = {
+    const env: NodeJS.ProcessEnv = {
       ...process.env,
       ...spec.env,
-      PYTHONPATH: `${path.join(root, 'services/shared')}${path.delimiter}${spec.cwd}${path.delimiter}${process.env['PYTHONPATH'] ?? ''}`,
+      PYTHONPATH: [
+        path.join(root, 'services/shared'),
+        spec.cwd,
+        process.env['PYTHONPATH'] ?? '',
+      ]
+        .filter(Boolean)
+        .join(path.delimiter),
       PYTHONUNBUFFERED: '1',
     };
 
-    const child = spawn(spec.command, spec.args, { cwd: spec.cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(spec.command, spec.args, {
+      cwd: spec.cwd,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+
     children.push(child);
 
     const logFile = path.join(logsDir, `${spec.name}.log`);
-    await writeFile(logFile, `# ${spec.name} started ${new Date().toISOString()}\n`).catch(() => undefined);
+    await writeFile(
+      logFile,
+      `# ${spec.name} started ${new Date().toISOString()}\n`,
+    );
 
     const prefix = `${spec.color}[${spec.name}]\u001b[0m `;
-    let logStream = '';
+
     const handle = (chunk: Buffer, stream: 'stdout' | 'stderr'): void => {
-      const text = chunk.toString('utf8');
-      logStream += text;
-      for (const line of text.split('\n')) {
-        if (line.trim().length === 0) continue;
-        process.stdout.write(`${prefix}${stream === 'stderr' ? '\u001b[31m' : ''}${line}\u001b[0m\n`);
+      const output = chunk.toString('utf8');
+
+      for (const line of output.split('\n')) {
+        if (!line.trim()) continue;
+
+        const errorColor = stream === 'stderr' ? '\u001b[31m' : '';
+        process.stdout.write(
+          `${prefix}${errorColor}${line}\u001b[0m\n`,
+        );
       }
-      void writeFile(logFile, `${logStream}`, { flag: 'a' }).catch(() => undefined);
+
+      void writeFile(logFile, output, { flag: 'a' }).catch((error: unknown) => {
+        process.stderr.write(
+          `[supervisor] Could not write ${spec.name} log: ${String(error)}\n`,
+        );
+      });
     };
 
     child.stdout?.on('data', (chunk: Buffer) => handle(chunk, 'stdout'));
     child.stderr?.on('data', (chunk: Buffer) => handle(chunk, 'stderr'));
-    child.on('exit', (code, signal) => {
-      process.stdout.write(`${prefix}exited code=${code ?? 'null'} signal=${signal ?? 'null'}\n`);
+
+    child.on('error', (error: Error) => {
+      process.stderr.write(
+        `${prefix}failed to start: ${error.message}\n`,
+      );
     });
 
-    process.stdout.write(`${prefix}started (pid ${child.pid ?? '?'})\n`);
+    child.on('exit', (code, signal) => {
+      process.stdout.write(
+        `${prefix}exited code=${code ?? 'null'} signal=${signal ?? 'null'}\n`,
+      );
+    });
+
+    process.stdout.write(
+      `${prefix}started (pid ${child.pid ?? '?'})\n`,
+    );
   }
 
   const shutdown = (): void => {
-    for (const child of children) {
-      if (!child.killed) child.kill('SIGTERM');
+    if (shuttingDown) return;
+    shuttingDown = true;
+
+    process.stdout.write(
+      '\n[supervisor] Shutting down services in reverse order...\n',
+    );
+
+    for (const child of [...children].reverse()) {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGTERM');
+      }
     }
-    setTimeout(() => {
-      for (const child of children) if (!child.killed) child.kill('SIGKILL');
+
+    const forceKill = setTimeout(() => {
+      for (const child of [...children].reverse()) {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill('SIGKILL');
+        }
+      }
+
       process.exit(0);
-    }, 5000).unref();
+    }, 5000);
+
+    forceKill.unref();
   };
 
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
-  process.on('exit', shutdown);
 }
 
-void main();
+main().catch((error: unknown) => {
+  process.stderr.write(
+    `[supervisor] Fatal error: ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`,
+  );
+  process.exitCode = 1;
+});
