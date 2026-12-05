@@ -73,16 +73,29 @@ export function createRateLimiter(deps: RateLimitDeps) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const route = (req as Request & { matchedRoute?: RouteRecord }).matchedRoute;
+      // The limiter runs before the data-plane router resolves the route, so
+      // `matchedRoute` is normally undefined here. Attribute the rejection to the
+      // path the client actually called rather than the constant 'unmatched':
+      // otherwise every 429 lands in a single bucket and the dashboard cannot show
+      // *which* route is being throttled.
+      const routeLabel = route?.name ?? labelForPath(req.path);
+      const serviceLabel = route?.targetService ?? 'none';
+
+      // Records a rejection against the same metric the proxy uses, so
+      // `gateway_requests_total{status="429"}` reflects reality.
+      const recordRejection = (): void => {
+        deps.metrics.gatewayRequestsTotal.inc({
+          method: req.method,
+          route: routeLabel,
+          status: '429',
+          service: serviceLabel,
+        });
+      };
 
       // 1) global bucket — dimension is a constant, so it is a true global cap.
       const globalDecision = await deps.redisLimiter.consume('global', 1);
       if (!globalDecision.allowed) {
-        deps.metrics.gatewayRequestsTotal.inc({
-          method: req.method,
-          route: route?.name ?? 'unmatched',
-          status: '429',
-          service: route?.targetService ?? 'none',
-        });
+        recordRejection();
         throw new RateLimitError('Global rate limit exceeded', globalDecision.retryAfterMs / 1000);
       }
 
@@ -95,6 +108,7 @@ export function createRateLimiter(deps: RateLimitDeps) {
       const local = localFor({ key: clientKey, rps: clientRps, burst: clientBurst, scope: principal ? 'client' : 'anonymous' });
       const localDecision = local.consume(clientKey, 1);
       if (!localDecision.allowed) {
+        recordRejection();
         throw new RateLimitError('Client rate limit exceeded', localDecision.retryAfterMs / 1000);
       }
 
@@ -111,6 +125,7 @@ export function createRateLimiter(deps: RateLimitDeps) {
           applyRateLimitHeaders(res, distributed);
         }
         if (!distributed.allowed) {
+          recordRejection();
           throw new RateLimitError('Client rate limit exceeded', distributed.retryAfterMs / 1000);
         }
       } else {
@@ -125,6 +140,7 @@ export function createRateLimiter(deps: RateLimitDeps) {
         const routeKey = `route:${route.name}:${clientKey}`;
         const routeDecision = await deps.redisLimiter.consume(routeKey, 1);
         if (!routeDecision.allowed) {
+          recordRejection();
           throw new RateLimitError(`Rate limit exceeded for route "${route.name}"`, routeDecision.retryAfterMs / 1000);
         }
       }
@@ -134,4 +150,28 @@ export function createRateLimiter(deps: RateLimitDeps) {
       next(error);
     }
   };
+}
+
+/**
+ * Derives a bounded route label from a request path.
+ *
+ * The label must stay low-cardinality: ids and other variable segments are
+ * replaced with `:param`, mirroring the templates the control-plane router uses.
+ * This keeps `gateway_requests_total` to a handful of series per path shape while
+ * still telling an operator which endpoint is being throttled.
+ */
+export function labelForPath(path: string | undefined): string {
+  // A missing path must not throw: the limiter is on the critical path, and an
+  // exception here would turn a rate-limit rejection into a 500.
+  if (!path || typeof path !== 'string') return 'unknown';
+  const normalised = path.replace(/\/+$/, '') || '/';
+  const segments = normalised.split('/').filter(Boolean);
+  const templated = segments.map((segment) => {
+    // A segment that is numeric, a UUID, or a long opaque token is a parameter.
+    if (/^\d+$/.test(segment)) return ':id';
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(segment)) return ':id';
+    if (segment.length > 24) return ':id';
+    return segment;
+  });
+  return `/${templated.join('/')}`;
 }

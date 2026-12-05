@@ -16,6 +16,7 @@ import {
   type JwtConfig,
 } from '@orbit/core';
 import { authenticate, mintDownstreamToken, requireAuth, requirePermission, type AuthConfig } from '../src/auth.js';
+import { createRateLimiter, labelForPath } from '../src/rate-limit.js';
 import { createGatewayControlRouter, RouteCache } from '../src/routes.js';
 import { idempotencyMiddleware } from '../src/idempotency.js';
 import type { GatewayRepository } from '../src/repository.js';
@@ -267,6 +268,49 @@ describe('idempotency middleware', () => {
     expect(complete).toHaveBeenCalledWith(expect.objectContaining({ status: 201 }));
     const call = (complete.mock.calls[0] as unknown as [{ body: unknown }])[0];
     expect(call.body).toContain('proxied');
+  });
+
+  it('labels a rate-limited request with its path, not a constant', () => {
+    // Regression: the limiter runs before the data-plane router resolves the
+    // route, so matchedRoute is undefined and every 429 was recorded under the
+    // literal 'unmatched'. The dashboard could not tell which route was throttled.
+    expect(labelForPath('/api/v1/payments')).toBe('/api/v1/payments');
+    expect(labelForPath('/api/v1/payments/')).toBe('/api/v1/payments');
+    expect(labelForPath('/')).toBe('/');
+  });
+
+  it('templates variable path segments to keep the label bounded', () => {
+    expect(labelForPath('/api/v1/payments/12345')).toBe('/api/v1/payments/:id');
+    expect(labelForPath('/api/v1/clients/9f8c7b6a-1234-4abc-8def-0123456789ab/api-keys')).toBe('/api/v1/clients/:id/api-keys');
+    expect(labelForPath(`/api/v1/orders/${'x'.repeat(40)}`)).toBe('/api/v1/orders/:id');
+  });
+
+  it('records a 429 against the same metric the proxy uses', async () => {
+    const inc = vi.fn();
+    const metrics = { gatewayRequestsTotal: { inc } } as unknown as Metrics;
+    // A limiter that refuses everything, so the rejection path is exercised.
+    const refusing = {
+      consume: async () => ({ allowed: false, limit: 1, remaining: 0, retryAfterMs: 1000, resetAtMs: Date.now() + 1000 }),
+      isDegraded: () => false,
+    };
+    const app = express();
+    app.use(requestContextMiddleware({ serviceName: 'gateway', instanceId: 'i', logger }));
+    app.use(
+      createRateLimiter({
+        redisLimiter: refusing as never,
+        config: { globalRps: 1, globalBurst: 1, clientRps: 10, clientBurst: 10 },
+        logger,
+        metrics,
+        isRedisHealthy: () => true,
+      }),
+    );
+    app.get('/api/v1/payments', (_req, res) => res.status(200).json({ ok: true }));
+    app.use(errorHandler(logger));
+
+    const base = await serve(app);
+    const response = await fetch(`${base}/api/v1/payments`);
+    expect(response.status).toBe(429);
+    expect(inc).toHaveBeenCalledWith(expect.objectContaining({ status: '429', route: '/api/v1/payments' }));
   });
 
   it('rejects a key reused with a different body', async () => {
