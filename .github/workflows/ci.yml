@@ -383,7 +383,7 @@ jobs:
             -p 55672:5672 \
             -e RABBITMQ_DEFAULT_USER=orbit \
             -e RABBITMQ_DEFAULT_PASS=orbit_local_password \
-            rabbitmq:4-management-alpine
+            rabbitmq:3.13-management-alpine
 
           for i in $(seq 1 40); do
             if docker exec ci-rabbitmq rabbitmq-diagnostics -q ping >/dev/null 2>&1; then
@@ -482,7 +482,18 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
-      - run: npm ci
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Install Python dependencies
+        run: pip install -r requirements-dev.txt
 
       - name: Generate ephemeral test secrets
         shell: bash
