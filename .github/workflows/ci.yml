@@ -269,17 +269,88 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Verify the Node image starts and exposes a health endpoint
+      # Building is not the same as working. Start each image against a real
+      # PostgreSQL and require a genuine /health response before the job passes.
+      - name: Start a database for the image smoke test
         run: |
-          docker run -d --name orbit-ci-node -p 18080:8080 \
-            -e SERVICE_NAME=api-gateway -e GATEWAY_PORT=8080 \
-            -e JWT_SECRET=ci-only-jwt-secret-000000000000000000000000000 \
-            -e SERVICE_AUTH_SECRET=ci-only-service-secret-000000000000000 \
-            -e ORBIT_DATABASE_URL=postgresql://invalid:invalid@127.0.0.1:1/none \
-            orbit/node-service:ci || true
-          sleep 5
-          docker logs orbit-ci-node | tail -20
-          docker rm -f orbit-ci-node
+          docker run -d --name ci-postgres -p 55432:5432 \
+            -e POSTGRES_USER=orbit \
+            -e POSTGRES_PASSWORD=orbit_local_password \
+            -e POSTGRES_DB=orbit \
+            postgres:16-alpine
+          for i in $(seq 1 30); do
+            docker exec ci-postgres pg_isready -U orbit -d orbit && break || sleep 2
+          done
+
+      - name: Smoke-test the Node image
+        run: |
+          set -e
+          docker run -d --name ci-node -p 18080:8080 \
+            --add-host=host.docker.internal:host-gateway \
+            -e NODE_ENV=production \
+            -e SERVICE_NAME=api-gateway \
+            -e GATEWAY_PORT=8080 \
+            -e INSTANCE_ID=ci \
+            -e ORBIT_DATABASE_URL=postgresql://orbit:orbit_local_password@host.docker.internal:55432/orbit \
+            -e REDIS_URL=redis://host.docker.internal:56379/0 \
+            -e REGISTRY_URL=http://host.docker.internal:18081 \
+            -e JWT_SECRET=ci-only-jwt-secret-0000000000000000000000000000 \
+            -e SERVICE_AUTH_SECRET=ci-only-service-secret-0000000000000000000000 \
+            -e MIGRATIONS_DIR=/app/packages/api-gateway/migrations \
+            orbit/node-service:ci
+          for i in $(seq 1 40); do
+            if curl -fsS http://localhost:18080/health >/dev/null 2>&1; then
+              echo "Node image healthy:"
+              curl -s http://localhost:18080/health
+              docker rm -f ci-node
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Node image did not become healthy"
+          docker logs ci-node | tail -40
+          docker rm -f ci-node || true
+          exit 1
+
+      - name: Smoke-test the Python image
+        run: |
+          set -e
+          docker run -d --name ci-python -p 18095:8091 \
+            --add-host=host.docker.internal:host-gateway \
+            -e ENVIRONMENT=production \
+            -e SERVICE_NAME=payment-service \
+            -e PORT=8091 \
+            -e INSTANCE_ID=ci \
+            -e DATABASE_URL=postgresql+asyncpg://orbit:orbit_local_password@host.docker.internal:55432/orbit \
+            -e JWT_SECRET=ci-only-jwt-secret-0000000000000000000000000000 \
+            -e SERVICE_AUTH_SECRET=ci-only-service-secret-0000000000000000000000 \
+            -e REGISTRY_ENABLED=false \
+            orbit/python-service:ci
+          for i in $(seq 1 40); do
+            if curl -fsS http://localhost:18095/health >/dev/null 2>&1; then
+              echo "Python image healthy:"
+              curl -s http://localhost:18095/health
+              # Graceful shutdown must be fast, not the full stop timeout.
+              START=$(date +%s)
+              docker stop ci-python -t 20 >/dev/null
+              ELAPSED=$(( $(date +%s) - START ))
+              echo "graceful shutdown took ${ELAPSED}s"
+              if [ "$ELAPSED" -ge 15 ]; then
+                echo "::error::shutdown was not graceful"
+                exit 1
+              fi
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Python image did not become healthy"
+          docker logs ci-python | tail -40
+          docker rm -f ci-python || true
+          exit 1
+
+      - name: Clean up smoke-test containers
+        if: always()
+        run: docker rm -f ci-postgres ci-node ci-python 2>/dev/null || true
 
   # ---------------------------------------------------------------------------
   # End-to-end: the full stack with real services, then the demo scenarios.

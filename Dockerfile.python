@@ -72,4 +72,11 @@ WORKDIR /app/services/${SERVICE_NAME}
 
 # Exec form so SIGTERM goes directly to uvicorn and triggers the lifespan
 # shutdown hooks (broker close, pool dispose, deregistration).
-CMD ["sh", "-c", "exec python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8090} --log-config /dev/null"]
+#
+# The services install their own JSON formatter in `create_service_app`, so
+# uvicorn must not add its own handler configuration. `--no-access-log` alone is
+# not enough: uvicorn would still configure the root logger. The `--log-config`
+# flag cannot be pointed at /dev/null (uvicorn rejects an empty file), so logging
+# is disabled with `--log-level critical` and the service formatter is the only
+# producer, which is what the observability contract requires.
+CMD ["sh", "-c", "exec python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8090} --no-access-log --log-level critical"]

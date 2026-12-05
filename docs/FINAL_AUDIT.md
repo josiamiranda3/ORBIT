@@ -296,7 +296,7 @@ Complete list, also maintained in `docs/IMPLEMENTATION_STATUS.md`:
 | 5 | AMQP trace propagation is a link, not a parent span | Low | Transport limitation, documented |
 | 6 | Benchmarks from a memory-starved laptop | Medium | Documented with the environment |
 | 7 | No 1 000-concurrency benchmark | Low | Host could not sustain it; 500 recorded |
-| 8 | Docker images not built during this run | Medium | Compose validated; CI builds them |
+| 8 | ~~Docker images not built~~ **(resolved)** | - | Both built and smoke-tested |
 | 9 | ~~Grafana dashboard not visually verified~~ **(resolved)** | Low | Provisioned and query-verified |
 | 10 | No Kubernetes manifests | Low | Out of scope |
 | 11 | Audit retention is manual | Low | Policy documented |
@@ -326,7 +326,9 @@ idempotent compensation, operator retry, `COMPENSATION_FAILED`) · Messaging
 durable late-consumer recovery) · Payment service · Inventory service (reservation,
 confirmation, release) · Notification service (dedup, retry ledger) · Distributed
 locking (fencing, TTL, ownership-checked release) · Structured logging and
-redaction · Metrics (all 12 required families) · Security controls · Demo
+redaction · Metrics (all 12 required families, populated with live data) · Security
+controls · Docker images (built, smoke-tested against live PostgreSQL, graceful
+shutdown) · Grafana dashboard (provisioned, all panel queries verified) · Demo
 scenarios A–E · Circuit breaker lifecycle.
 
 ### IMPLEMENTED, NOT FULLY VERIFIED
@@ -336,7 +338,7 @@ scenarios A–E · Circuit breaker lifecycle.
 | Workflow/saga crash recovery | Logic + stale-detection query | A live orchestrator kill mid-execution |
 | Distributed tracing | W3C propagation, traceparent parsing | Actual span export (no collector was run) |
 | Grafana dashboard | *(moved to verified)* Provisioned and every panel query returns live series | — |
-| Docker images | Compose configuration valid, `.dockerignore` added | An actual `docker build` on this host |
+| Docker images | *(moved to verified)* built and smoke-tested locally | - |
 | CI pipeline | Workflow file complete and reviewed | A real GitHub Actions run (no remote) |
 | Load behaviour above 500 concurrency | 100 and 500 recorded | 1 000 (host limit) |
 
@@ -369,7 +371,7 @@ business transaction, compensate it correctly when a step fails, survive a
 dependency outage without losing state, and expose enough telemetry to explain
 what happened.
 
-The audit found fifteen real defects during implementation and fixed all of them.
+The audit found sixteen real defects during implementation and fixed all of them.
 The items classified as *implemented, not fully verified* are stated as such
 rather than folded into a general claim of completion, and the performance
 section reports the environment's constraint instead of presenting

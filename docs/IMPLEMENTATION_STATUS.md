@@ -71,17 +71,21 @@ verified · **PI** = partially implemented · **NI** = not implemented
 | Observability — tracing | INV | W3C propagation implemented and unit tested; **no collector was run, so no trace was exported end to end** |
 | Observability — Grafana dashboard | IV | Provisioned into the ORBIT folder; all 13 panel queries return live series |
 | Security — secrets not committed | IV | CI check; `.env` ignored |
-| Docker images | INV | Compose config validated and .dockerignore added; **images were not built during this run** (see note) |
+| Docker images | IV | Both images built, started against live PostgreSQL, served real traffic, exposed metrics, and shut down gracefully in ~1.1 s |
 | CI pipeline | INV | Workflow written; **not executed on GitHub** (no remote) |
 | Performance benchmarks | PI | Measured, but the host was memory-constrained; see `docs/PERFORMANCE.md` |
 
-### Notes on the INV classifications
+### Notes on the remaining INV / PI classifications
 
-* **Docker images**: the host had under 1 GiB of free RAM and an active Docker
-  Desktop; building two images would have evicted the running stack. The
-  Compose configuration is validated (`docker compose config`), the Dockerfiles
-  are complete and follow a standard multi-stage pattern, and the CI job builds
-  them. They were not built locally.
+* **Docker images** *(resolved — moved to IV)*: both images were built locally,
+  started against the live PostgreSQL, and verified end to end. The Node image
+  answered `/health` with `status=UP`; the Python image created a real payment
+  row in `orbit_payment`; `docker stop` completed in 1.1 s with the service
+  deregistering itself. Building them exposed a genuine Dockerfile defect:
+  `--log-config /dev/null` makes uvicorn fail with "empty file", so the command
+  now uses `--no-access-log --log-level critical` and the service's own JSON
+  formatter remains the only log producer. CI now smoke-tests both images
+  against a real database instead of only building them.
 * **Tracing**: `OTEL_ENABLED` was left `false` throughout because no collector
   was running. Enabling it without a backend would only produce export errors.
 * **Recovery**: the logic is unit tested with injected stale rows, and the
@@ -167,6 +171,16 @@ Recorded because they show what the verification actually caught:
 14. **Grafana dashboard referenced but absent.** `docs/OBSERVABILITY.md` named
     `orbit-operations.json`, which did not exist. Written and then verified by
     provisioning it and running every panel query against Prometheus.
+15. **Integration tests leaked 342 RabbitMQ queues.** Every run declared `it-*`
+    queues and never deleted them, so the broker accumulated artefacts and a
+    real queue-depth problem would have been invisible. The suites now track what
+    they declare and remove it in `afterAll`; verified by comparing the queue
+    count before and after a full run (9 → 9, production only).
+16. **Dockerfile used `--log-config /dev/null`.** uvicorn rejects an empty config
+    file ("empty file"), so the Python image exited immediately on start. Found
+    by actually running the built image. Replaced with
+    `--no-access-log --log-level critical`, letting the service's own JSON
+    formatter remain the only log producer.
 
 ## Known limitations (complete list)
 
@@ -179,7 +193,7 @@ Recorded because they show what the verification actually caught:
 | 5 | AMQP trace propagation is a link, not a parent | Traces show the hop as related spans | Transport limitation |
 | 6 | Benchmarks are on a memory-starved laptop | Numbers understate capacity | Documented with the environment |
 | 7 | No 1 000-concurrent benchmark | Host could not sustain it | 500-concurrent result recorded |
-| 8 | Docker images not built locally | Build correctness unverified locally | CI job covers it; Compose config validated |
+| 8 | ~~Docker images not built locally~~ **(resolved)** | - | Both built and smoke-tested; CI enforces it |
 | 9 | *(resolved)* Grafana dashboard provisioned and its queries verified against live data | Low | Provisioning JSON + query results |
 | 10 | No Kubernetes manifests | Deployment is Compose-based | Out of scope by design |
 | 11 | Audit retention is manual | `audit_logs` grows unbounded | Retention policy documented |
