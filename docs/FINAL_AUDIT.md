@@ -81,8 +81,8 @@ ESLint; Docker Compose, GitHub Actions.
 | Documentation files | 26 (including 8 ADRs) |
 | Mermaid diagrams | 12 |
 | Verified demonstration suites | 4 (scenarios, breaker, recovery, tracing) |
-| Automated tests | 396 (309 unit + 38 integration + 49 Python) plus 4 verification suites |
-| Coverage (lines) | **85.07 %** |
+| Automated tests | 412 (322 unit + 38 integration + 52 Python) plus 4 verification suites |
+| Coverage (lines) | **85.28 %** |
 
 Precise test totals by runner: Vitest unit 309, Vitest integration 38, Pytest 49 = 396. The combined coverage run reports 347 because a few test files are counted once across both configs.
 = 396. The combined coverage run reports 347 because a few test files are counted
@@ -100,10 +100,10 @@ once across both configs.
 | Ruff (lint) | `ruff check services tests` | ✅ All checks passed |
 | Ruff (format) | `ruff format --check services tests` | ✅ 24 files formatted |
 | Mypy | `mypy services/... --explicit-package-bases` | ✅ 0 errors (per package) |
-| Pytest | `pytest tests/python -q` | 49 passed |
-| Vitest (unit) | `npx vitest run` | 309 passed |
+| Pytest | `pytest tests/python -q` | 52 passed |
+| Vitest (unit) | `npx vitest run` | 322 passed |
 | Vitest (integration) | `npx vitest run --config vitest.integration.config.ts` | ✅ 38 passed |
-| Coverage | `npx vitest run --config vitest.coverage.config.ts --coverage` | 85.07 %, thresholds met |
+| Coverage | `npx vitest run --config vitest.coverage.config.ts --coverage` | 85.28 %, thresholds met |
 | Compose config | `docker compose -f ... config` | ✅ valid |
 | Secret scan | CI step | ✅ no `.env`, no secret literals |
 

@@ -108,11 +108,11 @@ verified · **PI** = partially implemented · **NI** = not implemented
 
 | Suite | Count | Status |
 | --- | --- | --- |
-| Vitest unit | 309 | passing |
+| Vitest unit | 322 | passing |
 | Vitest integration | 37 | ✅ passing (real PG/Redis/RabbitMQ) |
-| Pytest | 49 | passing |
-| **Total automated** | **396** | |
-| Coverage (unit + integration) | 85.26 % lines | ✅ above the 85 % target |
+| Pytest | 52 | passing |
+| **Total automated** | **412** | |
+| Coverage (unit + integration) | 85.28 % lines | ✅ above the 85 % target |
 
 ## Demonstration results
 

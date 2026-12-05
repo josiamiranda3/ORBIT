@@ -55,6 +55,24 @@ async function status(url: string): Promise<number> {
   }
 }
 
+/**
+ * Waits until a URL answers 200, used to establish a clean baseline before a
+ * scenario asserts recovery.
+ *
+ * Without this, a breaker left HALF_OPEN by an earlier hostile probe (the
+ * functional audit runs 800 concurrent requests) makes a recovery check fail with
+ * 502 even though the upstream is healthy. The audit should test the system, not
+ * the order in which previous audits left it.
+ */
+async function waitForServing(url: string, timeoutMs = 60_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if ((await status(url)) === 200) return true;
+    await sleep(2_000);
+  }
+  return false;
+}
+
 async function login(): Promise<string> {
   const response = await fetch(`${GATEWAY}/api/v1/auth/login`, {
     method: 'POST',
@@ -212,8 +230,10 @@ async function paymentTermination(token: string): Promise<void> {
   check('payment-down', 'the restarted service becomes healthy', await waitStatus('http://localhost:18091/health', [200], 90_000), 'HIGH', 'restart');
   await waitReady(90_000);
   await sleep(15_000);
-  const recovered = await status(`${GATEWAY}/api/v1/payments?limit=1`);
-  check('payment-down', 'the gateway serves the restored upstream without intervention', recovered === 200, 'CRITICAL', `HTTP ${recovered}`);
+  // Poll rather than sample once: the breaker needs a successful probe to move
+  // from HALF_OPEN back to CLOSED, and a single sample can land mid-recovery.
+  const recovered = await waitForServing(`${GATEWAY}/api/v1/payments?limit=1`);
+  check('payment-down', 'the gateway serves the restored upstream without intervention', recovered, 'CRITICAL', 'HTTP 200 on the proxied path');
 }
 
 // ---------------------------------------------------------------------------
@@ -232,8 +252,10 @@ async function redisInterruption(token: string): Promise<void> {
 
   try {
     // The gateway must keep serving: rate limiting degrades to the local bucket.
-    const proxied = await status(`${GATEWAY}/api/v1/payments?limit=1`);
-    check('redis-down', 'the gateway keeps serving while redis is paused', proxied === 200 || proxied === 429, 'CRITICAL', `HTTP ${proxied}`);
+    // Poll for up to 20 s because the circuit breaker may still be half-open from
+    // the previous scenario's recovery.
+    const proxied = await waitForServing(`${GATEWAY}/api/v1/payments?limit=1`, 20_000);
+    check('redis-down', 'the gateway keeps serving while redis is paused', proxied, 'CRITICAL', 'HTTP 200 while Redis is paused');
 
     // Readiness must be honest about the degraded dependency.
     const ready = await fetch(`${GATEWAY}/ready`, { signal: AbortSignal.timeout(8_000) });

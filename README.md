@@ -34,7 +34,7 @@ both. `artifacts/reports/` contains the raw evidence produced by the last run.
 | Resilience | Circuit breaker (CLOSED/OPEN/HALF_OPEN), exponential backoff with jitter, timeouts, distributed locks with fencing tokens |
 | Observability | Structured JSON logs with correlation ids, OpenTelemetry tracing, 12 Prometheus metric families, provisioned Grafana dashboard |
 | Data | PostgreSQL with per-service databases, JSONB, check constraints, partial indexes, optimistic concurrency |
-| Quality | 396 automated tests + 4 live verification suites, 85.1% line coverage, ESLint, TypeScript strict, Ruff, Mypy, GitHub Actions |
+| Quality | 412 automated tests + 4 live verification suites, 85.28% line coverage, ESLint, TypeScript strict, Ruff, Mypy, GitHub Actions |
 
 ---
 
@@ -79,6 +79,59 @@ flowchart TB
 The full diagram set (request flow, registration, discovery, event flow, saga,
 compensation, circuit breaker, database, deployment) is in
 [`docs/diagrams/`](docs/diagrams/).
+
+### Saga orchestration
+
+The order workflow is a four-step saga. Each forward step writes to its own
+service's database; on failure the completed steps are compensated in reverse
+order. There is no distributed transaction anywhere in the system.
+
+```mermaid
+sequenceDiagram
+    participant O as Orchestrator
+    participant I as Inventory
+    participant P as Payment
+    participant DB as orbit (control plane)
+
+    O->>DB: execution RUNNING, saga STARTED
+    O->>I: reserve(orderId, sku, qty)
+    I-->>O: reservationId (CONFIRMED)
+    O->>DB: step reserve-stock COMPLETED
+    O->>P: charge(orderId, amount)
+    P-->>O: REJECTED (declined)
+    O->>DB: saga COMPENSATING, failedStep=charge-payment
+    O->>I: release(reservationId)
+    I-->>O: RELEASED
+    O->>DB: compensation SUCCEEDED, saga COMPENSATED
+```
+
+The compensating action is a **business operation**, not a database rollback:
+`orbit_inventory` records the reservation as `RELEASED` and returns the quantity to
+`available_quantity`. Scenario B asserts exactly that, reading the owning
+database rather than the HTTP response.
+
+### Delivery guarantees
+
+The platform promises **at-least-once**, never exactly-once. Side effects are
+published through a transactional outbox so a database commit and its event
+cannot diverge, and every consumer is idempotent so a redelivery is harmless.
+
+```mermaid
+flowchart LR
+    A[Service transaction] -->|1. write domain row| DB[(its own database)]
+    A -->|2. write outbox row, same transaction| OB[(outbox_events)]
+    OB -->|3. claim with lease<br/>FOR UPDATE SKIP LOCKED| D1[Dispatcher A]
+    OB -->|3. claim with lease| D2[Dispatcher B]
+    D1 -->|4. publish + confirm| MQ{{RabbitMQ}}
+    D2 -->|4. publish + confirm| MQ
+    MQ -->|5. deliver| C[Consumer]
+    C -->|6. dedupe on message id| LEDGER[(processed_messages)]
+    C -->|7. fail past max retries| DLQ[(dead-letter queue)]
+```
+
+Verified: two dispatchers racing never claim the same row; pausing the broker
+still lets workflows complete, and the outbox drains afterwards with zero events
+lost; a duplicate delivery produces exactly one business row.
 
 ### Component boundaries
 
@@ -316,10 +369,10 @@ Latest run:
 
 | Suite | Tests | Result |
 | --- | --- | --- |
-| Vitest unit | 309 | pass |
+| Vitest unit | 322 | pass |
 | Vitest integration | 38 | pass |
-| Pytest | 49 | pass |
-| Coverage (unit + integration) | - | **85.07% lines** |
+| Pytest | 52 | pass |
+| Coverage (unit + integration) | - | **85.28% lines** |
 
 Details, including how resilience and security are tested:
 [`docs/TESTING.md`](docs/TESTING.md).
@@ -387,6 +440,15 @@ tests/                  # integration, python, e2e, load
 ```
 
 ---
+
+## Portfolio description
+
+* [English](docs/PORTFOLIO.md)
+* [Portugues (BR)](docs/PORTFOLIO.pt-BR.md)
+
+Both are short, factual summaries of what was built, what was verified, and what
+remains limited. The full engineering audit with evidence is in
+[docs/FINAL_ENGINEERING_AUDIT.md](docs/FINAL_ENGINEERING_AUDIT.md).
 
 ## License
 

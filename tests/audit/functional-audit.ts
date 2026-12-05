@@ -66,6 +66,23 @@ function signService(serviceId: string, method: string, path: string, body?: unk
   return { 'x-service-auth': `${serviceId}:${timestamp}:${nonce}:${signature}` };
 }
 
+/**
+ * Waits until the gateway's payment circuit breaker is closed again.
+ *
+ * A load probe large enough to prove rate limiting will also open the breaker of
+ * whatever upstream it hits. That is the system working, not failing - but the
+ * checks that follow assume a healthy upstream, so the harness has to wait.
+ */
+async function waitForBreakerClosed(timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const metrics = await (await fetch('http://localhost:18080/metrics')).text();
+    const match = /circuit_breaker_state\{target="payment-service"[^}]*\}\s+(\d+)/.exec(metrics);
+    if (match?.[1] === '0') return;
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+}
+
 async function login(): Promise<string> {
   const response = await req('POST', `${GATEWAY}/api/v1/auth/login`, {
     email: 'admin@orbit.local',
@@ -136,6 +153,12 @@ async function auditGateway(token: string): Promise<void> {
   const served = outcomes.filter((status) => status === 200).length;
   check('gateway', 'enforces a per-client rate limit', limited > 0, 'HIGH', `${limited}/${burst} rejected with 429, ${served} served`);
   check('gateway', 'still serves traffic under the limit', served > 0, 'HIGH', `${served} served`);
+
+  // The burst above is deliberately abusive: 800 concurrent requests against one
+  // upstream will trip that upstream's circuit breaker, which is correct behaviour.
+  // The checks that follow need a CLOSED breaker, so wait for it to close rather
+  // than inheriting an OPEN circuit and reporting a cascade of false failures.
+  await waitForBreakerClosed(60_000);
 
   // Idempotency: same key + same body must replay, not duplicate.
   //
