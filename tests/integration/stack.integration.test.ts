@@ -405,6 +405,10 @@ describe.skipIf(!hasRedis)('redis-backed coordination', () => {
 // ---------------------------------------------------------------------------
 describe.skipIf(!hasRabbit)('rabbitmq delivery semantics', () => {
   let broker: Broker;
+  // Queues declared by this suite are tracked and removed afterwards: leaving
+  // them behind makes the broker accumulate hundreds of test artefacts and
+  // obscures a genuine queue-depth problem.
+  const createdQueues: string[] = [];
 
   beforeAll(async () => {
     broker = new Broker({ url: AMQP_URL, prefetch: 1, maxRetries: 2 }, logger);
@@ -412,12 +416,16 @@ describe.skipIf(!hasRabbit)('rabbitmq delivery semantics', () => {
   });
 
   afterAll(async () => {
+    for (const queue of createdQueues) {
+      await broker.deleteQueue(queue);
+    }
     await broker.close();
   });
 
   it('publishes and consumes a message with confirms', async () => {
     const queue = `it-queue-${randomUUID().slice(0, 8)}`;
     const dlq = `${queue}-dlq`;
+    createdQueues.push(queue, dlq);
     await broker.assertQueue({
       name: queue,
       exchange: 'orbit.events',
@@ -443,6 +451,7 @@ describe.skipIf(!hasRabbit)('rabbitmq delivery semantics', () => {
   it('routes a poison message to the dead-letter queue after retries', async () => {
     const queue = `it-poison-${randomUUID().slice(0, 8)}`;
     const dlq = `${queue}-dlq`;
+    createdQueues.push(queue, dlq);
     await broker.assertQueue({
       name: queue,
       exchange: 'orbit.events',

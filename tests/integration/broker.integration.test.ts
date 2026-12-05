@@ -37,6 +37,24 @@ async function waitFor(predicate: () => Promise<boolean> | boolean, timeoutMs = 
 describe.skipIf(!ready)('Broker against RabbitMQ', () => {
   let broker: Broker;
   const suffix = randomUUID().slice(0, 8);
+  // Every queue this suite declares is tracked so it can be removed afterwards.
+  // Leaving them behind pollutes the broker and hides a real queue-depth problem
+  // behind hundreds of test artefacts.
+  const createdQueues: string[] = [];
+
+  async function declareTestQueue(name: string, routingKey: string): Promise<string> {
+    const dlq = `${name}-dlq`;
+    await broker.assertQueue({
+      name,
+      exchange: TOPOLOGY.eventsExchange,
+      routingKey,
+      deadLetterExchange: TOPOLOGY.eventsDlx,
+      deadLetterQueue: dlq,
+      deadLetterRoutingKey: dlq,
+    });
+    createdQueues.push(name, dlq);
+    return dlq;
+  }
 
   beforeAll(async () => {
     broker = new Broker({ url: AMQP_URL, prefetch: 5, maxRetries: 2 }, logger);
@@ -44,6 +62,9 @@ describe.skipIf(!ready)('Broker against RabbitMQ', () => {
   });
 
   afterAll(async () => {
+    for (const queue of createdQueues) {
+      await broker.deleteQueue(queue);
+    }
     await broker.close();
   });
 
@@ -54,17 +75,9 @@ describe.skipIf(!ready)('Broker against RabbitMQ', () => {
 
   it('publishes a versioned event and receives a validated envelope', async () => {
     const queue = `it-envelope-${suffix}`;
-    const dlq = `${queue}-dlq`;
     // `publishEvent` derives the routing key from the event type, so the binding
     // must match the real key (`workflow.started.v1`), not a synthetic pattern.
-    await broker.assertQueue({
-      name: queue,
-      exchange: TOPOLOGY.eventsExchange,
-      routingKey: 'workflow.started.v1',
-      deadLetterExchange: TOPOLOGY.eventsDlx,
-      deadLetterQueue: dlq,
-      deadLetterRoutingKey: dlq,
-    });
+    await declareTestQueue(queue, 'workflow.started.v1');
 
     const received: unknown[] = [];
     await broker.consume(queue, async (payload) => {
@@ -81,15 +94,7 @@ describe.skipIf(!ready)('Broker against RabbitMQ', () => {
 
   it('acknowledges only after the handler resolves', async () => {
     const queue = `it-ack-${suffix}`;
-    const dlq = `${queue}-dlq`;
-    await broker.assertQueue({
-      name: queue,
-      exchange: TOPOLOGY.eventsExchange,
-      routingKey: 'it.ack.*',
-      deadLetterExchange: TOPOLOGY.eventsDlx,
-      deadLetterQueue: dlq,
-      deadLetterRoutingKey: dlq,
-    });
+    await declareTestQueue(queue, 'it.ack.*');
 
     let handled = 0;
     await broker.consume(queue, async () => {
@@ -107,15 +112,7 @@ describe.skipIf(!ready)('Broker against RabbitMQ', () => {
 
   it('retries a failing handler and then dead-letters the message', async () => {
     const queue = `it-retry-${suffix}`;
-    const dlq = `${queue}-dlq`;
-    await broker.assertQueue({
-      name: queue,
-      exchange: TOPOLOGY.eventsExchange,
-      routingKey: 'it.retry.*',
-      deadLetterExchange: TOPOLOGY.eventsDlx,
-      deadLetterQueue: dlq,
-      deadLetterRoutingKey: dlq,
-    });
+    const dlq = await declareTestQueue(queue, 'it.retry.*');
 
     let attempts = 0;
     await broker.consume(queue, async () => {
@@ -131,15 +128,7 @@ describe.skipIf(!ready)('Broker against RabbitMQ', () => {
 
   it('recovers processing when a consumer starts late (durable queue)', async () => {
     const queue = `it-late-${suffix}`;
-    const dlq = `${queue}-dlq`;
-    await broker.assertQueue({
-      name: queue,
-      exchange: TOPOLOGY.eventsExchange,
-      routingKey: 'it.late.*',
-      deadLetterExchange: TOPOLOGY.eventsDlx,
-      deadLetterQueue: dlq,
-      deadLetterRoutingKey: dlq,
-    });
+    await declareTestQueue(queue, 'it.late.*');
 
     // Publish with no consumer attached.
     await broker.publish({ late: true }, { exchange: TOPOLOGY.eventsExchange, routingKey: 'it.late.one' });
@@ -154,15 +143,7 @@ describe.skipIf(!ready)('Broker against RabbitMQ', () => {
 
   it('dead-letters an unparseable message without crashing the consumer', async () => {
     const queue = `it-malformed-${suffix}`;
-    const dlq = `${queue}-dlq`;
-    await broker.assertQueue({
-      name: queue,
-      exchange: TOPOLOGY.eventsExchange,
-      routingKey: 'it.malformed.*',
-      deadLetterExchange: TOPOLOGY.eventsDlx,
-      deadLetterQueue: dlq,
-      deadLetterRoutingKey: dlq,
-    });
+    const dlq = await declareTestQueue(queue, 'it.malformed.*');
 
     let handled = 0;
     await broker.consume(queue, async () => {

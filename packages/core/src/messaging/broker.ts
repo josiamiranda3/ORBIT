@@ -342,6 +342,21 @@ export class Broker {
   }
 
   /**
+   * Deletes a queue and its contents. Used by tests and by operator tooling to
+   * remove a queue that was declared for a one-off purpose; production queues
+   * are never deleted by the application.
+   */
+  public async deleteQueue(queue: string): Promise<boolean> {
+    if (!this.publishChannel) return false;
+    try {
+      await this.publishChannel.deleteQueue(queue, { ifUnused: false, ifEmpty: false });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Fetches pending message counts, used for the DLQ depth metric.
    * Returns 0 rather than connecting: metrics must never create a connection
    * side effect, and an unavailable channel means "no depth reading".

@@ -369,7 +369,7 @@ business transaction, compensate it correctly when a step fails, survive a
 dependency outage without losing state, and expose enough telemetry to explain
 what happened.
 
-The audit found fourteen real defects during implementation and fixed all of them.
+The audit found fifteen real defects during implementation and fixed all of them.
 The items classified as *implemented, not fully verified* are stated as such
 rather than folded into a general claim of completion, and the performance
 section reports the environment's constraint instead of presenting
