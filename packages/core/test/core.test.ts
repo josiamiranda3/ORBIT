@@ -5,6 +5,8 @@ import {
   CircuitOpenError,
   InMemoryRateLimiter,
   RedisRateLimiter,
+  withDeadline,
+  InfrastructureTimeoutError,
   computeBackoffDelay,
   retry,
   RetryExhaustedError,
@@ -348,6 +350,39 @@ describe('distributed lock', () => {
     const lock = new DistributedLock(backend);
     const result = await lock.withLock('resource', async () => 'critical');
     expect(result).toBe('critical');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Deadline (hung infrastructure)
+// ---------------------------------------------------------------------------
+describe('withDeadline', () => {
+  it('returns the value when the operation settles in time', async () => {
+    await expect(withDeadline(Promise.resolve('ok'), 1_000, 'test')).resolves.toBe('ok');
+  });
+
+  it('converts a hang into an InfrastructureTimeoutError', async () => {
+    // Regression: a *paused* Redis accepts the socket and never replies. Without
+    // a deadline the caller awaited forever and the request never reached the
+    // local rate-limit fallback, so the gateway stalled instead of degrading.
+    const neverSettles = new Promise<string>(() => undefined);
+    await expect(withDeadline(neverSettles, 30, 'redis eval')).rejects.toBeInstanceOf(InfrastructureTimeoutError);
+  });
+
+  it('propagates a rejection from the underlying operation', async () => {
+    await expect(withDeadline(Promise.reject(new Error('boom')), 1_000, 'test')).rejects.toThrow('boom');
+  });
+
+  it('lets the rate limiter fall back instead of hanging', async () => {
+    const hungRedis = {
+      eval: () => new Promise<unknown>(() => undefined),
+    };
+    const limiter = new RedisRateLimiter(hungRedis, { ratePerSecond: 1, burst: 2 }, { commandTimeoutMs: 30 });
+    const startedAt = Date.now();
+    const decision = await limiter.consume('key');
+    expect(decision.allowed).toBe(true);
+    expect(limiter.isDegraded()).toBe(true);
+    expect(Date.now() - startedAt).toBeLessThan(2_000);
   });
 });
 

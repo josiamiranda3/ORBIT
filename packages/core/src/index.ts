@@ -27,6 +27,7 @@ export * from './resilience/retry.js';
 export * from './resilience/rate-limiter.js';
 export * from './resilience/distributed-lock.js';
 export * from './resilience/load-balancer.js';
+export * from './resilience/deadline.js';
 
 export * from './observability/metrics.js';
 export * from './observability/tracing.js';

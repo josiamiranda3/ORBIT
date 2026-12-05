@@ -100,7 +100,16 @@ export function createRateLimiter(deps: RateLimitDeps) {
 
       if (deps.isRedisHealthy()) {
         const distributed = await deps.redisLimiter.consume(clientKey, 1);
-        applyRateLimitHeaders(res, distributed);
+        // The health flag is polled on an interval, so it can still say "healthy"
+        // for a few seconds after Redis stops answering. The limiter knows the
+        // truth: it falls back internally when the command times out, and that
+        // degradation must be advertised on this response, not the next one.
+        if (deps.redisLimiter.isDegraded()) {
+          res.setHeader('x-ratelimit-mode', 'local-fallback');
+          applyRateLimitHeaders(res, localDecision);
+        } else {
+          applyRateLimitHeaders(res, distributed);
+        }
         if (!distributed.allowed) {
           throw new RateLimitError('Client rate limit exceeded', distributed.retryAfterMs / 1000);
         }
@@ -112,7 +121,7 @@ export function createRateLimiter(deps: RateLimitDeps) {
       }
 
       // 3) per-route bucket
-      if (route?.rateLimit) {
+      if (route?.rateLimit && deps.isRedisHealthy() && !deps.redisLimiter.isDegraded()) {
         const routeKey = `route:${route.name}:${clientKey}`;
         const routeDecision = await deps.redisLimiter.consume(routeKey, 1);
         if (!routeDecision.allowed) {

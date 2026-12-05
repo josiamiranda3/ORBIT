@@ -2,7 +2,7 @@
  * Registry service layer: the only place that combines domain rules,
  * persistence and cache invalidation.
  */
-import { NotFoundError } from '@orbit/core';
+import { NotFoundError, withDeadline } from '@orbit/core';
 import type { Logger as PinoLogger } from 'pino';
 import {
   isRoutable,
@@ -39,7 +39,8 @@ export class RedisDiscoveryCache implements DiscoveryCache {
 
   public async get(key: string): Promise<ServiceInstanceRecord[] | null> {
     try {
-      const raw = await this.redis.get(this.key(key));
+      // Bounded: a hung Redis must fail into the cache-miss path, not stall discovery.
+      const raw = await withDeadline(this.redis.get(this.key(key)), 250, 'redis discovery cache get');
       if (!raw) return null;
       const parsed = JSON.parse(raw) as ServiceInstanceRecord[];
       // Defense in depth: never serve an entry that has expired in the DB even
@@ -54,7 +55,7 @@ export class RedisDiscoveryCache implements DiscoveryCache {
 
   public async set(key: string, value: ServiceInstanceRecord[], ttlSeconds?: number): Promise<void> {
     try {
-      await this.redis.set(this.key(key), JSON.stringify(value), 'EX', ttlSeconds ?? this.ttlSeconds);
+      await withDeadline(this.redis.set(this.key(key), JSON.stringify(value), 'EX', ttlSeconds ?? this.ttlSeconds), 250, 'redis discovery cache set');
     } catch {
       /* cache is best-effort; a Redis outage must not break discovery */
     }
@@ -62,9 +63,11 @@ export class RedisDiscoveryCache implements DiscoveryCache {
 
   public async invalidateService(serviceName: string): Promise<void> {
     try {
-      await this.redis.del(this.key(serviceName));
-      const stale = await this.redis.keys(`${this.prefix}:${serviceName}:*`);
-      if (stale.length > 0) await this.redis.del(...stale);
+      // Bounded: invalidation runs on the registration/heartbeat path, so a hung
+      // Redis must not block a service from registering.
+      await withDeadline(this.redis.del(this.key(serviceName)), 250, 'redis discovery cache del');
+      const stale = await withDeadline(this.redis.keys(`${this.prefix}:${serviceName}:*`), 250, 'redis discovery cache keys');
+      if (stale.length > 0) await withDeadline(this.redis.del(...stale), 250, 'redis discovery cache del stale');
     } catch {
       /* ignore */
     }

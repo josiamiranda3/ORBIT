@@ -72,6 +72,8 @@ interface BucketState {
   lastRefillMs: number;
 }
 
+import { withDeadline } from './deadline.js';
+
 export class InMemoryRateLimiter {
   private readonly buckets = new Map<string, BucketState>();
   private readonly config: TokenBucketConfig;
@@ -166,9 +168,12 @@ export class RedisRateLimiter {
   private readonly now: () => number;
   private readonly fallback: InMemoryRateLimiter;
   private fallbackActive = false;
+  /** Upper bound on a single Redis command, so a hung socket cannot stall a request. */
+  private readonly commandTimeoutMs: number;
 
-  public constructor(redis: RedisLike, config: TokenBucketConfig, options: { prefix?: string; now?: () => number } = {}) {
+  public constructor(redis: RedisLike, config: TokenBucketConfig, options: { prefix?: string; now?: () => number; commandTimeoutMs?: number } = {}) {
     this.redis = redis;
+    this.commandTimeoutMs = options.commandTimeoutMs ?? 250;
     this.config = normalizeBucketConfig(config);
     this.prefix = options.prefix ?? 'orbit:ratelimit';
     this.now = options.now ?? (() => Date.now());
@@ -183,15 +188,19 @@ export class RedisRateLimiter {
     const bucketKey = `${this.prefix}:${key}`;
     const nowMs = this.now();
     try {
-      const raw = await this.redis.eval(
-        TOKEN_BUCKET_LUA,
-        1,
-        bucketKey,
-        String(this.config.ratePerSecond),
-        String(this.config.burst),
-        String(nowMs),
-        String(cost),
-        '120000',
+      const raw = await withDeadline(
+        this.redis.eval(
+          TOKEN_BUCKET_LUA,
+          1,
+          bucketKey,
+          String(this.config.ratePerSecond),
+          String(this.config.burst),
+          String(nowMs),
+          String(cost),
+          '120000',
+        ),
+        this.commandTimeoutMs,
+        'redis rate-limit eval',
       );
       this.fallbackActive = false;
       const [allowed, remaining, retryAfterMs, resetAtMs] = raw as [number, number, number, number];
@@ -209,4 +218,5 @@ export class RedisRateLimiter {
       return this.fallback.consume(key, cost);
     }
   }
+
 }

@@ -13,6 +13,7 @@
  *   possible but a DB constraint is not the natural guard.
  */
 import { randomUUID } from 'node:crypto';
+import { withDeadline } from './deadline.js';
 
 export interface LockHandle {
   key: string;
@@ -77,7 +78,9 @@ export class DistributedLock {
     while (true) {
       const token = randomUUID();
       const key = `${this.prefix}:${resource}`;
-      const result = await this.backend.set(key, token, 'PX', ttlMs, 'NX');
+      // Bounded: a hung Redis must surface as a failed acquisition (the caller
+      // then skips this target) rather than stalling the health sweep.
+      const result = await withDeadline(this.backend.set(key, token, 'PX', ttlMs, 'NX'), 250, 'redis lock acquire');
       if (result === 'OK') {
         const fencingToken = await this.backend.incr(`${this.fencingPrefix}:${resource}`);
         return { key, token, fencingToken, expiresAt: this.now() + ttlMs };
@@ -90,7 +93,7 @@ export class DistributedLock {
 
   /** Extends a held lock. Returns false when ownership was lost. */
   public async extend(handle: LockHandle, ttlMs: number): Promise<boolean> {
-    const result = await this.backend.eval(EXTEND_SCRIPT, 1, handle.key, handle.token, String(ttlMs));
+    const result = await withDeadline(this.backend.eval(EXTEND_SCRIPT, 1, handle.key, handle.token, String(ttlMs)), 250, 'redis lock extend');
     if (Number(result) === 1) {
       handle.expiresAt = this.now() + ttlMs;
       return true;
@@ -100,7 +103,7 @@ export class DistributedLock {
 
   /** Releases only if still owned. Safe against expired-then-reacquired locks. */
   public async release(handle: LockHandle): Promise<boolean> {
-    const result = await this.backend.eval(RELEASE_SCRIPT, 1, handle.key, handle.token);
+    const result = await withDeadline(this.backend.eval(RELEASE_SCRIPT, 1, handle.key, handle.token), 250, 'redis lock release');
     return Number(result) === 1;
   }
 
