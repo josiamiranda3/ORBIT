@@ -111,6 +111,9 @@ jobs:
 
       - run: npm ci
 
+      - name: Build shared library
+        run: npx tsc -b packages/core
+
       - name: Vitest unit tests
         run: npx vitest run
 
