@@ -180,9 +180,6 @@ jobs:
       ORBIT_DATABASE_URL: postgresql://orbit:orbit_local_password@localhost:55432/orbit
       REDIS_URL: redis://localhost:56379/0
       RABBITMQ_URL: amqp://orbit:orbit_local_password@localhost:55672/
-      JWT_SECRET: ci-only-jwt-secret-000000000000000000000000000000
-      SERVICE_AUTH_SECRET: ci-only-service-secret-0000000000000000000000
-
     steps:
       - uses: actions/checkout@v4
 
@@ -192,6 +189,11 @@ jobs:
           cache: npm
 
       - run: npm ci
+
+      - name: Generate ephemeral test secrets
+        run: |
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "SERVICE_AUTH_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
 
       - name: Create the per-service databases
         env:
@@ -292,6 +294,13 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # Use unique secrets that satisfy production validation. Never weaken
+      # the application's production-secret checks for CI.
+      - name: Generate ephemeral production secrets
+        run: |
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "SERVICE_AUTH_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+
       # Building is not the same as working. Start each image against a real
       # PostgreSQL and require a genuine /health response before the job passes.
       - name: Start a database for the image smoke test
@@ -325,8 +334,8 @@ jobs:
             -e ORBIT_DATABASE_URL=postgresql://orbit:orbit_local_password@host.docker.internal:55432/orbit \
             -e REDIS_URL=redis://host.docker.internal:56379/0 \
             -e REGISTRY_URL=http://host.docker.internal:18081 \
-            -e JWT_SECRET=ci-only-jwt-secret-0000000000000000000000000000 \
-            -e SERVICE_AUTH_SECRET=ci-only-service-secret-0000000000000000000000 \
+            -e JWT_SECRET="$JWT_SECRET" \
+            -e SERVICE_AUTH_SECRET="$SERVICE_AUTH_SECRET" \
             -e MIGRATIONS_DIR=/app/packages/api-gateway/migrations \
             orbit/node-service:ci
           for i in $(seq 1 40); do
@@ -353,8 +362,8 @@ jobs:
             -e PORT=8091 \
             -e INSTANCE_ID=ci \
             -e DATABASE_URL=postgresql+asyncpg://orbit:orbit_local_password@host.docker.internal:55432/orbit \
-            -e JWT_SECRET=ci-only-jwt-secret-0000000000000000000000000000 \
-            -e SERVICE_AUTH_SECRET=ci-only-service-secret-0000000000000000000000 \
+            -e JWT_SECRET="$JWT_SECRET" \
+            -e SERVICE_AUTH_SECRET="$SERVICE_AUTH_SECRET" \
             -e REGISTRY_ENABLED=false \
             orbit/python-service:ci
           for i in $(seq 1 40); do
@@ -411,9 +420,6 @@ jobs:
       ORBIT_DATABASE_URL: postgresql://orbit:orbit_local_password@localhost:55432/orbit
       REDIS_URL: redis://localhost:56379/0
       RABBITMQ_URL: amqp://orbit:orbit_local_password@localhost:55672/
-      JWT_SECRET: ci-only-jwt-secret-0000000000000000000000000000
-      SERVICE_AUTH_SECRET: ci-only-service-secret-0000000000000000000000
-
     steps:
       - uses: actions/checkout@v4
 
@@ -423,6 +429,11 @@ jobs:
           cache: npm
 
       - run: npm ci
+
+      - name: Generate ephemeral test secrets
+        run: |
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "SERVICE_AUTH_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
 
       - name: Build
         run: npx tsc -b packages/core packages/service-registry packages/api-gateway packages/orchestrator
@@ -434,6 +445,7 @@ jobs:
 
       - name: Start services with tracing enabled
         run: |
+          mkdir -p artifacts/logs artifacts/reports
           npx tsx scripts/start-local.ts > artifacts/logs/supervisor.log 2>&1 &
           for i in $(seq 1 90); do
             if curl -fsS http://localhost:18080/ready >/dev/null 2>&1; then
@@ -443,7 +455,13 @@ jobs:
             sleep 2
           done
           echo "::error::stack did not become ready"
-          tail -50 artifacts/logs/supervisor.log
+          if [ -f artifacts/logs/supervisor.log ]; then
+            tail -100 artifacts/logs/supervisor.log
+          else
+            echo "Supervisor log was not created."
+          fi
+          docker compose ps
+          docker compose logs --tail=80
           exit 1
 
       - name: Seed
@@ -490,6 +508,11 @@ jobs:
       - run: npm ci
       - run: pip install -r requirements-dev.txt
 
+      - name: Generate ephemeral test secrets
+        run: |
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "SERVICE_AUTH_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+
       - name: Build the Node packages
         run: npx tsc -b packages/core packages/service-registry packages/api-gateway packages/orchestrator
 
@@ -521,6 +544,7 @@ jobs:
 
       - name: Start the services
         run: |
+          mkdir -p artifacts/logs artifacts/reports
           npx tsx scripts/start-local.ts > artifacts/logs/supervisor.log 2>&1 &
           echo "supervisor started"
 
@@ -535,7 +559,13 @@ jobs:
             sleep 2
           done
           echo "::error::stack did not become ready"
-          tail -100 artifacts/logs/supervisor.log
+          if [ -f artifacts/logs/supervisor.log ]; then
+            tail -150 artifacts/logs/supervisor.log
+          else
+            echo "Supervisor log was not created."
+          fi
+          docker compose ps
+          docker compose logs --tail=100
           exit 1
 
       - name: Seed
