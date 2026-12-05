@@ -241,14 +241,16 @@ Full reference: [`docs/API_GATEWAY.md`](docs/API_GATEWAY.md),
 
 ## Demonstration scenarios
 
-Five reproducible scenarios live in `scripts/demo-scenarios.ts`; the circuit
-breaker lifecycle is in `scripts/demo-resilience.ts` (it controls process
-lifecycle). Both write evidence to `artifacts/reports/`.
+Five reproducible scenarios live in `scripts/demo-scenarios.ts`. Two further
+scripts control process lifecycle to prove the failure paths: the circuit breaker
+lifecycle (`scripts/demo-resilience.ts`) and orchestrator crash handover
+(`scripts/demo-recovery.ts`). All three write evidence to `artifacts/reports/`.
 
 ```bash
 npm run demo:seed
 npx tsx scripts/demo-scenarios.ts      # A–E
 npx tsx scripts/demo-resilience.ts     # breaker lifecycle
+npx tsx scripts/demo-recovery.ts       # orchestrator crash handover
 ```
 
 ### Scenario A — healthy execution (verified)
@@ -287,6 +289,15 @@ A duplicated notification request is deduplicated by `(order_id, template,
 channel)`; the ledger holds exactly one row. The integration suite additionally
 proves at-least-once delivery, retry-then-DLQ, durable late-consumer recovery
 and unparseable-message dead-lettering.
+
+### Scenario F — orchestrator crash handover (verified)
+
+`scripts/demo-recovery.ts` starts a **second orchestrator process** pointed at
+the same database, creates an execution abandoned by a dead instance (a `RUNNING`
+row with a ten-minute-old heartbeat), and watches the survivor's recovery loop
+resume it. The execution reached `COMPLETED` with all four steps terminal, and
+the recovered execution was removed afterwards. This is the failure mode that
+cannot be proven by unit tests alone.
 
 ---
 

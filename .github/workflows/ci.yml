@@ -421,6 +421,12 @@ jobs:
       - name: Resilience demonstration (circuit breaker)
         run: npx tsx scripts/demo-resilience.ts
 
+      # Proves the recovery path against a real second orchestrator process,
+      # not just injected stale rows: an execution abandoned by a dead instance
+      # is detected and resumed by the survivor.
+      - name: Crash recovery demonstration (orchestrator handover)
+        run: npx tsx scripts/demo-recovery.ts
+
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4

@@ -28,7 +28,7 @@
     "dev:registry": "npm run dev -w @orbit/service-registry",
     "demo:seed": "tsx scripts/seed-demo.ts",
     "demo:scenarios": "tsx scripts/demo-scenarios.ts",
-    "demo:saga": "tsx scripts/demo-saga.ts",
+    "demo:recovery": "tsx scripts/demo-recovery.ts",
     "coveralls": "echo no-op"
   },
   "devDependencies": {

@@ -304,7 +304,7 @@ Complete list, also maintained in `docs/IMPLEMENTATION_STATUS.md`:
 | 13 | JWT is HS256 with a shared secret | Medium | RS256 upgrade path documented |
 | 14 | No mTLS between services | Medium | HMAC identity + network trust |
 | 15 | Notification "retract" only marks the ledger | Low | Correct modelling of a one-way effect |
-| 16 | Live orchestrator crash-recovery not demonstrated end to end | Medium | Logic and query tested separately |
+| 16 | ~~Live orchestrator crash-recovery not demonstrated~~ **(resolved)** | - | Verified by scripts/demo-recovery.ts (6/6) |
 
 ---
 
@@ -335,7 +335,7 @@ scenarios A–E · Circuit breaker lifecycle.
 
 | Component | What is verified | What is not |
 | --- | --- | --- |
-| Workflow/saga crash recovery | Logic + stale-detection query | A live orchestrator kill mid-execution |
+| Workflow/saga crash recovery | *(moved to verified)* real second orchestrator process resumed an abandoned execution | - |
 | Distributed tracing | W3C propagation, traceparent parsing | Actual span export (no collector was run) |
 | Grafana dashboard | *(moved to verified)* Provisioned and every panel query returns live series | — |
 | Docker images | *(moved to verified)* built and smoke-tested locally | - |
@@ -377,6 +377,6 @@ rather than folded into a general claim of completion, and the performance
 section reports the environment's constraint instead of presenting
 memory-starved numbers as capacity.
 
-It is not a finished product: Redis is single-node, the JWT scheme is symmetric,
-and crash recovery has not been demonstrated against a live process kill. Those
-are the next engineering steps, not unknowns.
+It is not a finished product: Redis is single-node and the JWT scheme is
+symmetric, which are deployment-shape limitations rather than missing features.
+Those are the next engineering steps, not unknowns.

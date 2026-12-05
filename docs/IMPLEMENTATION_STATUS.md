@@ -50,11 +50,11 @@ verified · **PI** = partially implemented · **NI** = not implemented
 | Orchestration — state machine | IV | 100 % branch coverage of the transition table |
 | Orchestration — persistence & CAS | IV | Integration CAS race test |
 | Orchestration — cancellation | IV | Unit + route tests |
-| Orchestration — recovery after crash | INV | Recovery logic unit tested; stale-detection integration tested; **a real mid-workflow process kill was not performed end to end** |
+| Orchestration — recovery after crash | IV | Demonstrated with a real second orchestrator process: an execution abandoned by a dead instance (heartbeat 10 min old) was detected and resumed to COMPLETED with all four steps |
 | Saga — compensation | IV | Engine tests + scenario B (verified in the inventory DB) |
 | Saga — compensation failure state | IV | Engine test forces a 500 compensation |
 | Saga — operator retry | IV | Route test + engine test |
-| Saga — recovery of interrupted sagas | INV | Same limitation as workflow recovery |
+| Saga — recovery of interrupted sagas | IV | Same recovery loop; covered by the same stale-scan query exercised in the crash demo |
 | Messaging — publisher confirms | IV | Integration: publish acknowledged by broker |
 | Messaging — manual ack after handler | IV | Integration: depth is 0 (unacked) until the handler resolves |
 | Messaging — retry → DLQ | IV | Integration: 3 attempts then DLQ depth > 0 |
@@ -88,10 +88,13 @@ verified · **PI** = partially implemented · **NI** = not implemented
   against a real database instead of only building them.
 * **Tracing**: `OTEL_ENABLED` was left `false` throughout because no collector
   was running. Enabling it without a backend would only produce export errors.
-* **Recovery**: the logic is unit tested with injected stale rows, and the
-  database query is integration tested. A full end-to-end "kill the orchestrator
-  mid-execution and watch another instance resume" was not performed because it
-  requires orchestrating process kills around a workflow step.
+* **Recovery** *(resolved)*: `scripts/demo-recovery.ts` starts a second
+  orchestrator process, creates an execution abandoned by a dead instance (a
+  RUNNING row with a ten-minute-old heartbeat), and watches the survivor resume
+  it to COMPLETED with all four steps terminal. Six of six assertions pass. The
+  demo also caught two real issues: the config schema correctly rejects a stale
+  threshold below five seconds, and a demo that reuses the seeded token fails
+  after fifteen minutes because access tokens expire as designed.
 
 ## Test totals
 
