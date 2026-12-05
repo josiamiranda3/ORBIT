@@ -1,13 +1,13 @@
-# ADR 002 — Transactional outbox
+# ADR 002 - Transactional outbox
 
 ## Context
 
 Services must both commit a state change and publish an event about it. Two
 naive approaches both lose events:
 
-1. Publish inside the transaction — the broker is not transactional with
+1. Publish inside the transaction - the broker is not transactional with
    PostgreSQL; a rollback after publish leaves a phantom event.
-2. Publish after commit — a crash between commit and publish loses the event
+2. Publish after commit - a crash between commit and publish loses the event
    permanently, with no record that it should have been sent.
 
 ## Decision

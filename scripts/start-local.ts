@@ -50,7 +50,8 @@ const nodeEnv = {
   // limiter itself is exercised by the dedicated rate-limit tests.
   RATE_LIMIT_CLIENT_RPS: process.env['BENCH_RATE_LIMIT_RPS'] ?? '200',
   RATE_LIMIT_BURST: process.env['BENCH_RATE_LIMIT_BURST'] ?? '400',
-  OTEL_ENABLED: 'false',
+  OTEL_ENABLED: process.env['OTEL_ENABLED'] ?? 'false',
+  OTEL_EXPORTER_OTLP_ENDPOINT: process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] ?? 'http://localhost:4318',
 };
 
 const pythonEnv = {
@@ -61,7 +62,8 @@ const pythonEnv = {
   RABBITMQ_URL: nodeEnv.RABBITMQ_URL,
   LOG_LEVEL: 'INFO',
   ENVIRONMENT: 'development',
-  OTEL_ENABLED: 'false',
+  OTEL_ENABLED: process.env['OTEL_ENABLED'] ?? 'false',
+  OTEL_ENDPOINT: process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] ?? 'http://localhost:4318',
   REGISTRY_URL: nodeEnv.REGISTRY_URL,
   REGISTRY_ENABLED: 'true',
   REGISTRY_HEARTBEAT_SECONDS: '10',
@@ -74,7 +76,7 @@ const services: ServiceSpec[] = [
   {
     name: 'registry',
     command: process.execPath,
-    args: [path.join(root, 'packages/service-registry/dist/server.js')],
+    args: [path.join(root, 'packages/service-registry/dist/instrumentation.js')],
     cwd: root,
     env: { ...nodeEnv, SERVICE_NAME: 'service-registry', REGISTRY_PORT: '18081', INSTANCE_ID: 'registry-local-1' },
     color: '\u001b[36m',
@@ -82,7 +84,7 @@ const services: ServiceSpec[] = [
   {
     name: 'orchestrator',
     command: process.execPath,
-    args: [path.join(root, 'packages/orchestrator/dist/server.js')],
+    args: [path.join(root, 'packages/orchestrator/dist/instrumentation.js')],
     cwd: root,
     env: {
       ...nodeEnv,
@@ -97,7 +99,7 @@ const services: ServiceSpec[] = [
   {
     name: 'gateway',
     command: process.execPath,
-    args: [path.join(root, 'packages/api-gateway/dist/server.js')],
+    args: [path.join(root, 'packages/api-gateway/dist/instrumentation.js')],
     cwd: root,
     env: {
       ...nodeEnv,

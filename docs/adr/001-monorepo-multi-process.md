@@ -1,4 +1,4 @@
-# ADR 001 — Monorepo with independent processes
+# ADR 001 - Monorepo with independent processes
 
 ## Context
 
@@ -22,7 +22,7 @@ AMQP client, the outbox implementation. No domain model is shared.
 **Positive**
 
 * Service boundaries are enforced by the process boundary, not by convention.
-  Crossing one requires a network call, which makes coupling visible and slow —
+  Crossing one requires a network call, which makes coupling visible and slow -
   exactly what we want.
 * Each service can be scaled, restarted, upgraded and tested independently.
 * The failure of one service is observable as a network failure, which exercises

@@ -1,4 +1,4 @@
-# ADR 003 — Saga compensation instead of distributed transactions
+# ADR 003 - Saga compensation instead of distributed transactions
 
 ## Context
 

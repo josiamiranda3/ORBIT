@@ -1,4 +1,4 @@
-# ADR 006 — Circuit breaker scope
+# ADR 006 - Circuit breaker scope
 
 ## Context
 

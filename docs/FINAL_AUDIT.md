@@ -336,7 +336,7 @@ scenarios A–E · Circuit breaker lifecycle.
 | Component | What is verified | What is not |
 | --- | --- | --- |
 | Workflow/saga crash recovery | *(moved to verified)* real second orchestrator process resumed an abandoned execution | - |
-| Distributed tracing | W3C propagation, traceparent parsing | Actual span export (no collector was run) |
+| Distributed tracing | *(moved to verified)* all 6 services export spans; a single trace spans gateway -> payment -> registry | - |
 | Grafana dashboard | *(moved to verified)* Provisioned and every panel query returns live series | — |
 | Docker images | *(moved to verified)* built and smoke-tested locally | - |
 | CI pipeline | Workflow file complete and reviewed | A real GitHub Actions run (no remote) |
@@ -371,7 +371,7 @@ business transaction, compensate it correctly when a step fails, survive a
 dependency outage without losing state, and expose enough telemetry to explain
 what happened.
 
-The audit found sixteen real defects during implementation and fixed all of them.
+The audit found seventeen real defects during implementation and fixed all of them.
 The items classified as *implemented, not fully verified* are stated as such
 rather than folded into a general claim of completion, and the performance
 section reports the environment's constraint instead of presenting

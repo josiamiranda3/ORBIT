@@ -1,9 +1,9 @@
-# ADR 007 — One database per microservice
+# ADR 007 - One database per microservice
 
 ## Context
 
 Microservices in one shared database share a schema and, in practice, a fate. The
-alternative — a database per service — costs operational overhead but enforces the
+alternative - a database per service - costs operational overhead but enforces the
 boundary.
 
 ## Decision
@@ -20,7 +20,7 @@ one bounded context.
 * A service cannot join against another's tables, so an accidental coupling is a
   compile-time/runtime impossibility, not a code-review problem.
 * Each database can be backed up, restored, migrated and scaled independently.
-* The distributed transaction problem becomes real, which is the point — it is
+* The distributed transaction problem becomes real, which is the point - it is
   what the saga pattern solves.
 
 **Negative**

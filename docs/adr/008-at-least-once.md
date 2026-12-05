@@ -1,4 +1,4 @@
-# ADR 008 — At-least-once delivery
+# ADR 008 - At-least-once delivery
 
 ## Context
 
@@ -29,7 +29,7 @@ otifications(order_id, template, channel)).
 
 **Negative**
 
-* Every consumer must be idempotent — a real obligation, carried by the shared
+* Every consumer must be idempotent - a real obligation, carried by the shared
   IdempotencyStore.
 * Deduplication storage grows (bounded by a 7-day TTL).
 

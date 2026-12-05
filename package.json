@@ -29,6 +29,7 @@
     "demo:seed": "tsx scripts/seed-demo.ts",
     "demo:scenarios": "tsx scripts/demo-scenarios.ts",
     "demo:recovery": "tsx scripts/demo-recovery.ts",
+    "verify:tracing": "tsx scripts/verify-tracing.ts",
     "coveralls": "echo no-op"
   },
   "devDependencies": {

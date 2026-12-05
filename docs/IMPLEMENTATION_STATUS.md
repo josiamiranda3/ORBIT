@@ -68,7 +68,7 @@ verified · **PI** = partially implemented · **NI** = not implemented
 | Distributed locking (fencing) | IV | Unit (contention, expiry, forged release) + Redis integration |
 | Observability — structured logs | IV | JSON shape + redaction tests (both runtimes) |
 | Observability — metrics | IV | All 12 required families asserted present |
-| Observability — tracing | INV | W3C propagation implemented and unit tested; **no collector was run, so no trace was exported end to end** |
+| Observability — tracing | IV | Verified against a live Jaeger collector: all 6 services export spans and a single trace spans gateway -> payment -> registry with W3C propagation |
 | Observability — Grafana dashboard | IV | Provisioned into the ORBIT folder; all 13 panel queries return live series |
 | Security — secrets not committed | IV | CI check; `.env` ignored |
 | Docker images | IV | Both images built, started against live PostgreSQL, served real traffic, exposed metrics, and shut down gracefully in ~1.1 s |
@@ -86,8 +86,16 @@ verified · **PI** = partially implemented · **NI** = not implemented
   now uses `--no-access-log --log-level critical` and the service's own JSON
   formatter remains the only log producer. CI now smoke-tests both images
   against a real database instead of only building them.
-* **Tracing**: `OTEL_ENABLED` was left `false` throughout because no collector
-  was running. Enabling it without a backend would only produce export errors.
+* **Tracing** *(resolved)*: verified against a live Jaeger collector. This found
+  that the three Node services had **never initialised tracing at all** — the
+  `initTracing` module existed but nothing called it, so only the Python services
+  exported spans. A dedicated `instrumentation.ts` entrypoint now imports the SDK
+  before any HTTP library is loaded (the ordering the auto-instrumentations
+  require) and `server.ts` is imported dynamically afterwards. With that fixed,
+  all six services export spans and a single trace covers
+  `api-gateway -> payment-service -> service-registry` with 21 spans.
+  `scripts/verify-tracing.ts` asserts this and CI runs it as its own job with a
+  Jaeger service container.
 * **Recovery** *(resolved)*: `scripts/demo-recovery.ts` starts a second
   orchestrator process, creates an execution abandoned by a dead instance (a
   RUNNING row with a ten-minute-old heartbeat), and watches the survivor resume
@@ -184,6 +192,13 @@ Recorded because they show what the verification actually caught:
     by actually running the built image. Replaced with
     `--no-access-log --log-level critical`, letting the service's own JSON
     formatter remain the only log producer.
+17. **Node services never initialised tracing.** `initTracing` existed but no
+    entrypoint called it, so the gateway, registry and orchestrator exported no
+    spans while the documentation claimed they did. Found by pointing a real
+    Jaeger collector at the stack and observing that only three of six services
+    appeared. Added `instrumentation.ts` entrypoints that load the SDK before any
+    HTTP library (the ordering auto-instrumentation requires) and import
+    `server.js` dynamically afterwards.
 
 ## Known limitations (complete list)
 

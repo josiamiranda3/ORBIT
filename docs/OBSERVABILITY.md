@@ -120,6 +120,19 @@ transport, documented rather than glossed over.
 Tracing is opt-in (`OTEL_ENABLED=true`) so local runs and unit tests need no
 collector.
 
+**Verified end to end.** Against a live Jaeger collector, all six services
+register as Jaeger services, and a single trace covers
+`api-gateway -> payment-service -> service-registry` (21 spans). The repository
+ships `scripts/verify-tracing.ts` to assert exactly that, and CI runs it as its
+own job with a Jaeger service container.
+
+**Bootstrap ordering matters.** The Node services load the SDK from a dedicated
+`instrumentation.ts` entrypoint that is imported before `express` and only then
+dynamically imports `server.js`. Importing the SDK from inside `server.ts` does
+not work: by that point the HTTP libraries are already loaded and the
+auto-instrumentations cannot patch them. This was why the Node services
+originally exported no spans at all.
+
 ## Grafana
 
 Provisioned entirely from files â€” no manual dashboard creation:
@@ -176,7 +189,7 @@ Prometheus runs in a container while the services run on the host, so the scrape
 targets use `host.docker.internal` with the **published** host ports
 (`18080`, `18081`, `18082`, `18091-18093`), not the container-internal ones.
 Getting this wrong is silent: the targets simply report `down` while everything
-else looks healthy. Verified with `/api/v1/targets` — all seven up.
+else looks healthy. Verified with `/api/v1/targets` ï¿½ all seven up.
 
 ## Local access
 

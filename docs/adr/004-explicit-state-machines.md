@@ -1,4 +1,4 @@
-# ADR 004 — Explicit state machines
+# ADR 004 - Explicit state machines
 
 ## Context
 

@@ -1,4 +1,4 @@
-# ADR 005 — Plain SQL migrations with checksums
+# ADR 005 - Plain SQL migrations with checksums
 
 ## Context
 
@@ -35,5 +35,5 @@ Numbered .sql files applied in lexical order by a ~120-line runner that:
 
 Two services starting simultaneously both ran CREATE TABLE IF NOT EXISTS and
 one failed with duplicate key value violates unique constraint
-"pg_type_typname_nsp_index" — catalog creation is not atomic. The advisory lock
+"pg_type_typname_nsp_index" - catalog creation is not atomic. The advisory lock
 fixed it.
